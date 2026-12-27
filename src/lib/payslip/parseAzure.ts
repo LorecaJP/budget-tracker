@@ -102,6 +102,14 @@ export function parseAzureLayout(ar: any): ParsedPayslip {
     if (amt && amt > 0) deductions.push({ label: d.label, amount: amt })
   }
 
+  // 12月の年末調整：戻る額はマイナスの控除（登録する時に収入になる）、足りない額はふつうの控除
+  for (const [k, v] of tmap) {
+    if (!/年調|年末調整/.test(k) || !v) continue
+    deductions.push(/不足|徴収/.test(k) && !/過不足/.test(k) ? { label: '所得税', amount: v } : { label: '年末調整還付', amount: -v })
+  }
+  // 税金のかからない分（通勤費・営業交通費）は、総支給 − 税法上支給額 で出す
+  const taxablePay = findInMap(tmap, '税法上支給額')
+
   const incomeCategory = isBonus ? 'ボーナス'
     : person === 'ゆうき' ? 'ゆうき給料' : person === 'えみ' ? 'えみ給料' : null
 
@@ -116,8 +124,8 @@ export function parseAzureLayout(ar: any): ParsedPayslip {
     net,
     deductions,
     base: findInMap(tmap, '基本給'),
-    commute: findInMap(tmap, '通勤'),
-    taxable: findInMap(tmap, '課税対象額') ?? findInMap(tmap, '課税支給額'),
+    commute: !isBonus && gross != null && taxablePay != null && taxablePay <= gross ? gross - taxablePay : findInMap(tmap, '通勤'),
+    taxable: taxablePay,
     workMinutes: null,
   }
 }

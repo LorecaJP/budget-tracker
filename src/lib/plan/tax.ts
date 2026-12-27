@@ -11,7 +11,8 @@ export interface PayMonth { month: string; salary: number; bonus: number; commut
 export interface TaxData { yuuki: PayMonth[]; emi: PayMonth[]; inputs: TaxInput[] }
 
 interface YearRule { basic: (income: number) => number; salaryDeduction: (gross: number) => number }
-const sal2026 = (a: number) => (a <= 2_200_000 ? 740_000 : a <= 3_600_000 ? a * 0.3 + 80_000 : a <= 6_600_000 ? a * 0.2 + 440_000 : a <= 8_500_000 ? a * 0.1 + 1_100_000 : 1_950_000)
+// 660万円までは、4,000円ごとの表で決まる（年収を4,000円の倍数に切り下げてから計算）
+const sal2026 = (g: number) => { const a = g > 2_200_000 && g < 6_600_000 ? Math.floor(g / 4000) * 4000 : g; return g - a + (a <= 2_200_000 ? 740_000 : a <= 3_600_000 ? a * 0.3 + 80_000 : a <= 6_600_000 ? a * 0.2 + 440_000 : a <= 8_500_000 ? a * 0.1 + 1_100_000 : 1_950_000) }
 const RULES: Record<number, YearRule> = {
   // 2026・2027年：基礎控除 62万円＋特例42万円（合計所得489万円以下）
   2026: { basic: i => (i <= 4_890_000 ? 1_040_000 : i <= 6_550_000 ? 670_000 : 620_000), salaryDeduction: sal2026 },
@@ -81,8 +82,9 @@ export interface TaxResult {
   resident: number              // 次の年の6月からの住民税（毎月）
 }
 const r100 = (x: number) => Math.round(x / 100) * 100
+const insRes = (ins: number) => Math.min(70_000, ins * .7)   // 住民税の生命保険料控除（所得税の4万円 → 2万8千円）
 export function residentMonthly(year: number, gross: number, si: number, insurance: number): number {
-  const base = gross - ruleOf(year).salaryDeduction(gross) - si - BASIC_RES - SPOUSE_RES - Math.min(70_000, insurance)
+  const base = gross - ruleOf(year).salaryDeduction(gross) - si - BASIC_RES - SPOUSE_RES - insRes(insurance)
   return Math.round(Math.max(0, base * .1 + 2500) / 1200) * 100
 }
 export function calc(d: TaxData, year: number, sc: Scenario): TaxResult {
@@ -102,11 +104,12 @@ export function calc(d: TaxData, year: number, sc: Scenario): TaxResult {
     }
   }
   const R = ruleOf(year), income = gross - R.salaryDeduction(gross)
+  const all = d.yuuki.filter(p => p.month.startsWith(`${year}-`) && p.salary > 0).length === 12   // 1年分の明細がそろった＝引かれた額は1円まで正しい
   const { tax, rate } = incomeTax(Math.max(0, Math.floor((income - si - R.basic(income) - SPOUSE - ins) / 1000) * 1000))
-  const residentBase = Math.max(0, (income - si - BASIC_RES - SPOUSE_RES - Math.min(70_000, ins)) * .1 - 2500)
+  const residentBase = Math.max(0, (income - si - BASIC_RES - SPOUSE_RES - insRes(ins)) * .1 - 2500)
   const total = inputOf(d, year, 'total')?.actual
   return {
-    gross: Math.round(gross), si: r100(si), withheld: r100(w), tax: r100(tax * RECON), diff: r100(w) - r100(tax * RECON),
+    gross: Math.round(gross), si: r100(si), withheld: all ? w : r100(w), tax: Math.floor(tax * RECON / 100) * 100, diff: (all ? w : r100(w)) - Math.floor(tax * RECON / 100) * 100,
     furusato: Math.floor((residentBase * .2 / (.9 - rate * RECON) + (residentBase ? 2000 : 0)) / 1000) * 1000,
     resident: total ? residentMonthly(year, total, total * .115, ins) : residentMonthly(year, gross, si, ins),
   }
@@ -133,10 +136,11 @@ export function linksOf(d: TaxData, today: string): TaxLinks {
   for (const y of [Y - 1, Y]) if (y >= 2026 || inputOf(d, y, 'total')) out.residentSteps.push({ from: monthKey(y + 1, 6), amount: calc(d, y, 1).resident })
   for (const y of [Y, Y + 1]) {
     const c = calc(d, y, 0)
+    // ふるさと納税は12月31日まで。20日を過ぎたら31日に出す
+    if (c.furusato > 2000 && `${y}-12-31` >= today) out.items.push({ taxKey: `furusato-${y}`, name: 'ふるさと納税', year: y, month: 12, day: `${y}-12-20` >= today ? 20 : 31, amount: c.furusato })
     if (payOf(d, monthKey(y, 12))?.salary) continue                    // 12月の明細が入ったら、戻る額は手取りに入っている
     if (c.diff > 0) out.refunds.push({ month: monthKey(y, 12), amount: c.diff })
     else if (c.diff < 0) out.items.push({ taxKey: `nenmatsu-${y}`, name: '年末調整の不足', year: y, month: 12, day: 25, amount: -c.diff })
-    if (c.furusato > 2000 && `${y}-12-20` >= today) out.items.push({ taxKey: `furusato-${y}`, name: 'ふるさと納税', year: y, month: 12, day: 20, amount: c.furusato })
   }
   return out
 }

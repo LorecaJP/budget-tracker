@@ -169,9 +169,17 @@ export function netIncomes(txs: TxLite[], startDay: number, nameOf: (categoryId:
   }
   const sum = new Map<string, IncomeActual>()
   for (const g of groups.values()) {
+    // カテゴリの無い収入＝年末調整で戻った額。控除を分けずに、そのまま数える（給料と一緒の時だけ）
+    const back = g.inc.size > 1 ? g.inc.get(null) ?? 0 : 0
+    if (back) g.inc.delete(null)
     const total = [...g.inc.values()].reduce((a, b) => a + b, 0)
     if (total <= 0) continue
     const entries = [...g.inc.entries()].sort((a, b) => b[1] - a[1])
+    if (back) {
+      const key = periodOfDate(g.date, startDay), cur = sum.get(`${key}|`) ?? { period_month: key, category_id: null, name: nameOf(null), amount: 0 }
+      cur.amount += back
+      sum.set(`${key}|`, cur)
+    }
     let left = g.ded
     entries.forEach(([cat, amt], i) => {
       const share = i === entries.length - 1 ? left : Math.round(g.ded * amt / total)

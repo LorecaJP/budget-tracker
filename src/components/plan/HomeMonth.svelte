@@ -85,7 +85,7 @@
   const byMonth = $derived([...new Set(items.map(monthOf))].sort())
   const groups = $derived(view === 'box'
     ? [{ id: 'none', name: 'まだ', items: items.filter(i => !i.source) }, ...SOURCES.map(s => ({ id: s.id as string, name: potName(s.id), items: items.filter(i => i.source === s.id) }))].filter(g => g.id !== 'none' || g.items.length)
-    : special ? byMonth.map((k, n) => ({ id: k, name: `${n && parseKey(k).m !== 1 ? '' : parseKey(k).y + '年'}${parseKey(k).m}月`, items: items.filter(i => monthOf(i) === k) }))
+    : special ? byMonth.map((k, n) => ({ id: k, name: `${n && parseKey(byMonth[n - 1]).y === parseKey(k).y ? '' : parseKey(k).y + '年'}${parseKey(k).m}月`, items: items.filter(i => monthOf(i) === k) }))
     : axis === 'account'
     ? slices.map(s => ({ id: s.id || 'none', name: s.name, items: s.items }))
     : GROUPS.map(g => ({ id: g.id as string, name: g.name, items: items.filter(i => i.group === g.id) })).filter(g => g.items.length))
