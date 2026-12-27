@@ -8,10 +8,10 @@
   import PlanIcon from './PlanIcon.svelte'
   import Sheet from './Sheet.svelte'
   import { session } from '../../lib/session'
-  import { replaceRakutenStatement, savePayslip } from '../../lib/db'
+  import { replaceRakutenStatement, saveLater, savePayslip } from '../../lib/db'
   import { payday, readStatement } from '../../lib/statement'
   import { COLORS } from '../../lib/plan/home'
-  import type { ParsedCard } from '../../lib/cardcsv'
+  import { sameRows, type ParsedCard } from '../../lib/cardcsv'
   import { CARDS, type CardId } from '../../lib/plan/cards'
   import type { RakutenTx } from '../../lib/types'
   import type { Account } from '../../lib/types'
@@ -21,6 +21,7 @@
   const monthsOf = (t: RakutenTx[]): Record<CardId, string[]> => { const f = (c: CardId) => [...new Set(t.filter(x => (x.card ?? 'rakuten') === c).map(x => x.statement_month))].sort().reverse(); return { rakuten: f('rakuten'), jcb: f('jcb') } }
   let dates = $state.raw<{ person: string; date: string }[]>(seen.payslips() ?? [])
   let months = $state.raw(monthsOf(seen.rakuten() ?? []))
+  let txs = $state.raw<RakutenTx[]>(seen.rakuten() ?? [])
   let accounts = $state.raw<Account[]>(seen.accounts() ?? [])
   let ready = $state(!!(seen.payslips() && seen.rakuten() && seen.accounts())), failed = $state(false), busy = $state(false), toast = $state(''), msg = $state('')
   let list = $state<string | null>(null)
@@ -32,7 +33,7 @@
   async function reload() {
     try {
       const [d, t, a] = await Promise.all([read.payslips(), read.rakuten(), read.accounts()])
-      dates = d; months = monthsOf(t); accounts = a; failed = false; ready = true
+      dates = d; txs = t; months = monthsOf(t); accounts = a; failed = false; ready = true
     } catch (e) { console.error(e); failed = !ready; if (ready) flash('読み込めませんでした') }
   }
   onMount(() => live(reload))
@@ -79,7 +80,10 @@
     await reload(); busy = false
   }
   const savePay = () => store(() => savePayslip({ person: pay!.person, payDate: pay!.date, kind: pay!.kind, gross: pay!.gross!, deductions: pay!.ded.map(d => ({ label: d.label || '控除', amount: d.amount })), commute: pay!.commute, workMinutes: pay!.minutes, memo: pay!.memo, accountId: pay!.accountId || null }, $session!.user.id), () => pay = null)
-  const saveCard = () => store(() => replaceRakutenStatement(card!.statement_month, card!.items, recat, card!.card), () => card = null)
+  const saveCard = () => store(async () => {
+    const c = card!, r = await replaceRakutenStatement(c.statement_month, c.items, recat, c.card)
+    return r.error || !c.later ? r : saveLater(c.card, c.statement_month, c.later)
+  }, () => card = null)
 </script>
 
 <div class="hm hm-page" data-stay>
@@ -109,12 +113,14 @@
 {#if card}
   {@const c = card}
   {@const has = months[c.card].includes(c.statement_month)}
+  {@const same = has && sameRows(txs.filter(t => (t.card ?? 'rakuten') === c.card && t.statement_month === c.statement_month), c.items).length > 0}
   {@const by = Object.entries(c.items.reduce<Record<string, number>>((m, i) => { m[i.category] = (m[i.category] ?? 0) + i.amount; return m }, {})).sort((a, b) => b[1] - a[1])}
   <Sheet title="{ym(c.statement_month)}の請求" onclose={() => card = null}>
     <div class="hm-big"><PlanIcon icon="card" bg={COLORS[CARDS[c.card].color]} size={76} /><strong>{CARDS[c.card].name}</strong><strong class="v">{yen(c.total)}</strong><span>{c.items.length}件</span>{#if c.stated != null && c.stated !== c.total}<span>明細の請求額は {yen(c.stated)}</span>{/if}</div>
     <div class="hm-card">{#each by as [n, v] (n)}<div class="hm-l"><span>{n}</span><span>{yen(v)}</span></div>{/each}</div>
-    {#if has}<div class="hm-card gap"><button class="hm-l src" aria-pressed={recat} onclick={() => recat = !recat}><span>使いみちを自動で決め直す</span><i>{#if recat}<PlanIcon icon="check" size={20} />{/if}</i></button></div>{/if}
-    <button class="hm-go" style="margin-top:20px !important" disabled={busy} onclick={saveCard}>{has ? '入れ替える' : '登録する'}</button>
+    {#if c.later}<div class="hm-card gap">{#each c.later as l (l.month)}<div class="hm-l"><span>{ym(l.month)}に払う分</span><span>{yen(l.amount)}</span></div>{/each}</div>{/if}
+    {#if same}<div class="hm-card gap"><button class="hm-l src" aria-pressed={recat} onclick={() => recat = !recat}><span>使いみちを自動で決め直す</span><i>{#if recat}<PlanIcon icon="check" size={20} />{/if}</i></button></div>{/if}
+    <button class="hm-go" style="margin-top:20px !important" disabled={busy} onclick={saveCard}>{same ? '入れ替える' : has ? 'この月に足す' : '登録する'}</button>
   </Sheet>
 {/if}
 
