@@ -382,7 +382,7 @@ npm run build            # 本番ビルド確認
 ホームは `src/components/plan/HomeMonth.svelte`（②の `PlanMonth.svelte` は**もう表示していない**。口座の役割・年ごとの画面などの参考に残してあり、最後の片付けで消す）。
 - 計算は `src/lib/plan/home.ts`（純粋関数。テスト `home.test.ts`）、アイコンは `icons.ts`（Lucide）＋`PlanIcon.svelte`、保存は `db.ts` の「新しいホーム」の節。
 - 入れ物は **`supabase/home.sql`**（plan.sql の後に実行。列の追加と `plan_pots` だけで、既存データは変えない）。**本番DBに適用済み（2026-12-27。既存データは変わらず）**。
-  - `plan_lines.source`＝その月のその項目を何で払うか（salary/savings/bonus/extra/none。空は、毎月の項目＝給料・特別費＝未定）。特別費は払う月の `kind='big'` の行に入れる。
+  - `plan_lines.source`＝その月のその項目を何で払うか（salary/savings/bonus/extra/none。空は、毎月の項目＝2026年12月度までは給料・**2027年1月度から先は未定**（`UNSORTED_FROM`。オーナーが自分で振り分けるため）、特別費＝未定）。特別費は払う月の `kind='big'` の行に入れる。
   - `scheduled_payments` に `item_group`（固定費/変動費。空ならカテゴリの区分。おこづかい・カードは変動費）・`icon`・`icon_color`・`pay_method`・`start_month`・`end_month`。`special_expenses` に `icon`・`icon_color`・`pay_method`。
 - 枠の額：
   - 給料＝明細の手取り。明細がまだの人は**直近6回の手取りの真ん中**（歩合の月に引っぱられないため）。手で入れた額（`plan_pots`）が一番優先。

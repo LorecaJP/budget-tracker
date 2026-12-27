@@ -98,10 +98,12 @@ function groupOf(r: PlanRule, div: Record<string, string>): Group {
   if (r.item_group) return r.item_group
   return (r.category_id && div[r.category_id] === 'variable') || cardOf(r) || /おこづかい|カード/.test(r.name) ? 'variable' : 'fixed'
 }
+// この月度から先は、毎月の支払いも最初は「まだ」（どの枠にも入れない）。それより前は、最初から給料（オーナーの決定）
+const UNSORTED_FROM = '2027-01'
 function sourceOf(inp: PlanInput, key: string, kind: 'payment' | 'big', id: string): Source | null {
   const l = inp.lines.find(l => l.period_month === key && (kind === 'payment' ? l.payment_id === id : l.kind === 'big' && l.special_id === id))
   if (l?.source === 'none') return null
-  return (l?.source === 'bonus' && !isBonusMonth(key) ? null : l?.source) ?? (kind === 'payment' ? 'salary' : null)
+  return (l?.source === 'bonus' && !isBonusMonth(key) ? null : l?.source) ?? (kind === 'payment' && key < UNSORTED_FROM ? 'salary' : null)
 }
 
 // カードの、その月度の請求。決まった額（明細・手入力）が無ければ approx。
