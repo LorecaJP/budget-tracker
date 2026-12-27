@@ -12,7 +12,7 @@
   import { getMonthStartDay } from '../../lib/month'
   import { deleteInstallment, insertInstallment, insertPlanRule, saveCardMonth, updateRakutenCategoryByMerchant } from '../../lib/db'
   import type { RakutenTx } from '../../lib/types'
-  import { billed, billMonth, cardOf, CARD_IDS, CARDS, extraIn, lastMonth, nextBillMonth, restOf, timesOf, usageRange, type CardId, type Installment } from '../../lib/plan/cards'
+  import { average, billed, billMonth, cardOf, CARD_IDS, CARDS, extraIn, lastMonth, nextBillMonth, restOf, timesOf, usageRange, type CardId, type Installment } from '../../lib/plan/cards'
   import { cardView, COLORS, ringParts, salaryAccount, type HomeInput, type Part } from '../../lib/plan/home'
   import { keyDiff, keyRange, parseKey, periodOfDate, shiftKey } from '../../lib/plan/allocation'
   import { comma, num, todayIso, yen } from '../../lib/plan/ui'
@@ -92,8 +92,8 @@
     return timesOf(x) <= 600 ? x : null
   })
   const ym = (k: string) => `${parseKey(k).y}年${parseKey(k).m}月`
-  // ホームの毎月の支払いに、このカードの行が無いときに足す
-  const toHome = (c: CardId) => save(() => insertPlanRule({ name: CARDS[c].name, amount: cardView(inp!, c, key).amount ?? 0, due_day: CARDS[c].payDay, status: 'confirmed', direction: 'out', item_group: 'variable', start_month: currentKey, card_source: c, account_id: salaryAccount(inp!.accounts)?.id ?? null }))
+  // ホームの毎月の支払いに、このカードの行が無いときに足す。額は直近3回の平均（分割・リボは月ごとに別に足すので除く）
+  const toHome = (c: CardId) => save(() => insertPlanRule({ name: CARDS[c].name, amount: Math.round((average(data, c, '9999-12') ?? 0) / 1000) * 1000, due_day: CARDS[c].payDay, status: 'confirmed', direction: 'out', item_group: 'variable', start_month: currentKey, card_source: c, account_id: salaryAccount(inp!.accounts)?.id ?? null }))
   async function addInst() { if (draft && await save(() => insertInstallment(draft!))) { f = { ...f, name: '', total: '', monthly: '', fee: '' }; sheet = null } }
 </script>
 
