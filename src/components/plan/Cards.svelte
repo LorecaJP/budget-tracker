@@ -2,12 +2,13 @@
   // カード（すべて／楽天／JCB）。請求の計算は src/lib/plan/cards.ts と home.ts の cardView。使いみちは読み込んだ明細から
   import { onMount } from 'svelte'
   import './hm.css'
+  import { read, seen } from '../../lib/plan/load'
   import PlanIcon from './PlanIcon.svelte'
   import Ring from './Ring.svelte'
   import Sheet from './Sheet.svelte'
   import { portal } from '../../lib/portal'
   import { getMonthStartDay } from '../../lib/month'
-  import { deleteInstallment, insertInstallment, insertPlanRule, listRakutenTx, loadHomeInput, saveCardMonth, updateRakutenCategoryByMerchant } from '../../lib/db'
+  import { deleteInstallment, insertInstallment, insertPlanRule, saveCardMonth, updateRakutenCategoryByMerchant } from '../../lib/db'
   import type { RakutenTx } from '../../lib/types'
   import { billed, billMonth, cardOf, CARD_IDS, CARDS, extraIn, lastMonth, nextBillMonth, restOf, timesOf, usageRange, type CardId, type Installment } from '../../lib/plan/cards'
   import { cardView, COLORS, ringParts, salaryAccount, type HomeInput, type Part } from '../../lib/plan/home'
@@ -19,8 +20,8 @@
   const useOf = (c: string) => USES.findIndex(u => u.name === c || (u.icon === 'wallet' && /チャージ/.test(c)))
 
   const startDay = getMonthStartDay(), today = todayIso(), currentKey = periodOfDate(today, startDay), lastKey = shiftKey(currentKey, 1)
-  let inp = $state.raw<HomeInput | null>(null)
-  let txs = $state.raw<RakutenTx[]>([])
+  let inp = $state.raw<HomeInput | null>(seen.rakuten() ? seen.home()?.inp ?? null : null)
+  let txs = $state.raw<RakutenTx[]>(seen.rakuten() ?? [])
   let failed = $state(false), busy = $state(false), toast = $state('')
   let key = $state(currentKey)
   let pick = $state<'all' | CardId>('all')
@@ -30,7 +31,7 @@
   let sheet = $state<S | null>(null)
 
   async function reload() {
-    try { const [r, t] = await Promise.all([loadHomeInput(startDay, today), listRakutenTx()]); inp = r.inp; txs = t; failed = false }
+    try { const [r, t] = await Promise.all([read.home(), read.rakuten()]); inp = r.inp; txs = t; failed = false }
     catch (e) { console.error(e); failed = !inp; if (inp) flash('読み込めませんでした') }
   }
   onMount(reload)

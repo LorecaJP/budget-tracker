@@ -2,18 +2,21 @@
   // 扶養（えみ）。計算は src/lib/plan/fuyou.ts。月の一覧はシフトの月で並べ、押すとシフトのカレンダー
   import { onMount } from 'svelte'
   import './hm.css'
+  import { read, seen } from '../../lib/plan/load'
   import PlanIcon from './PlanIcon.svelte'
   import Sheet from './Sheet.svelte'
   import { portal } from '../../lib/portal'
   import { openIcs } from '../../lib/ics'
-  import { deleteShift, loadFuyou, setFuyouOverride, upsertShift } from '../../lib/db'
+  import { deleteShift, setFuyouOverride, upsertShift, type FuyouConfig } from '../../lib/db'
   import { breakFor, calendar, cellOf, cellsOf, hoursOf, patterns, summarize, WEEK_HOURS, type FuyouCfg, type FuyouData, type PayCell } from '../../lib/plan/fuyou'
   import { monthKey, parseKey, shiftKey } from '../../lib/plan/allocation'
   import { comma, dec1, hm, num, todayIso, yen } from '../../lib/plan/ui'
 
   const today = todayIso(), thisYear = Number(today.slice(0, 4))
-  let data = $state.raw<FuyouData | null>(null)
-  let cfg = $state.raw<FuyouCfg>({ wage: 0, cap: 0, monthHours: 0 })
+  const cfgOf = (c: FuyouConfig): FuyouCfg => ({ wage: c.hourly_wage, cap: c.year_cap, monthHours: c.month_hours })
+  const was = seen.fuyou()
+  let data = $state.raw<FuyouData | null>(was?.data ?? null)
+  let cfg = $state.raw<FuyouCfg>(was ? cfgOf(was.cfg) : { wage: 0, cap: 0, monthHours: 0 })
   let failed = $state(false), busy = $state(false), toast = $state('')
   let year = $state(parseKey(shiftKey(today.slice(0, 7), 1)).y)   // 今月のシフトが入る年（12月のシフトは翌年分）
   let open = $state<Record<string, boolean>>({})
@@ -21,7 +24,7 @@
   let day = $state<string | null>(null)
 
   async function reload() {
-    try { const r = await loadFuyou(); data = r.data; cfg = { wage: r.cfg.hourly_wage, cap: r.cfg.year_cap, monthHours: r.cfg.month_hours }; failed = false }
+    try { const r = await read.fuyou(); data = r.data; cfg = cfgOf(r.cfg); failed = false }
     catch (e) { console.error(e); failed = !data; if (data) flash('読み込めませんでした') }
   }
   onMount(reload)

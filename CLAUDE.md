@@ -250,6 +250,7 @@
   1. **legacy ビルドを使う**（`pdfjs-dist/legacy/build/...`）。
   2. **ワーカーは Vite の `?worker` でバンドルし `GlobalWorkerOptions.workerPort` に渡す**（`?url` で生URLを渡すと「Importing a module script failed」になる）。
   3. **`ReadableStream` の async iterator をポリフィル**（Safariは `for await...of ReadableStream` 未対応で、pdf.js の `getTextContent` が落ちる＝"undefined is not a function"）。
+  4. **`task.destroy()` は必ず `await` する**（待たずに続けて次のPDFを開くと「the worker is being destroyed」で時々失敗する。「明細を読み込む」は同じPDFを2回開くので起きた）。
 - **日本語PDF（CIDフォント）のテキスト抽出には CMap が必須（実害あり・対処済み）**: 楽天カード明細など日本語PDFは CID フォントで、pdf.js に **`cMapUrl` + `cMapPacked:true`** を渡さないと `getTextContent` が**空**を返す（半角ｶﾅが出ず、楽天明細が「読み取れませんでした」になる／警告 "Ensure that the `cMapUrl` API parameter is provided"）。`vite.config.ts` の `pdfCmaps` プラグインで `node_modules/pdfjs-dist/cmaps` を **dist/cmaps** へコピー＆開発時も `/cmaps/` で配信し、`extract.ts` が `cMapUrl = import.meta.env.BASE_URL + 'cmaps/'`（＝`/budget-tracker/cmaps/`）を全 `getDocument` に渡す。cmaps(1.7MB) はリポジトリに含めずビルド時コピー。
 - **スキャン画像PDFのデコードには pdf.js の WASM が必須（実害あり・対処済み）**: pdf.js **v6** は白黒スキャン画像（**JBIG2 / CCITTFax** 等の圧縮）のデコードを **WebAssembly** で行う。`getDocument` に **`wasmUrl`** を渡さないと画像がデコードできず、`renderPdfFirstPage` の canvas が**白紙**になり、複合機（例: RICOH IM C3510）スキャンの給与明細を画像化→Azure OCR しても **中身が空**（レビュー画面が全項目カラ・様式 azure-layout だけ表示）になる（警告 "Ensure that the `wasmUrl` API parameter is provided" / "Jbig2Error: JBig2 failed to initialize"）。CamScanner等の**写真スキャンは JPEG(DCTDecode)** でWASM不要のため従来動いていたが、**1bit CCITT/JBIG2 のFAX圧縮スキャンで発覚**。対処＝cMapと同じ方式：`vite.config.ts` の `pdfWasm`/`pdfWasmDev` で `node_modules/pdfjs-dist/wasm` を **dist/wasm** へコピー＆開発時 `/wasm/`（.wasmは`application/wasm`）で配信し、`extract.ts` が `wasmUrl = import.meta.env.BASE_URL + 'wasm/'` を全 `getDocument`（`PDF_OPTS`）に渡す。wasm(jbig2/openjpeg/qcms 約1.5MB) はリポジトリに含めずビルド時コピー。検証は `scratchpad` の repro（`@napi-rs/canvas`＋pdfjsで wasmUrl 有無を比較＝黒画素0%→1.62%で文字が出る）。
 - **楽天明細パースの「行崩れ」対策（実害あり・対処済み）**: `extractPdfRows` は同じY座標(±3px)の断片を1行に束ねるが、ごく稀に1明細のセルが複数Yに分かれ、支払方法「1回払い」のうち**「払い」だけ別行に落ち「1回」が明細行に残る**ことがある（実例: 2026-06 の `APPLE COM BILL ¥1,645`）。旧実装は「払い」で分割して金額を拾っていたため、払いが無い行では**回数の「1」を金額に拾い ¥1 になる**（→6ヶ月合計が¥1,644過少、娯楽・サブスクだけズレる症状）。対処として `parse.ts` は**支払方法の「N回」を `/[0-9０-９]+\s*回/` で除去してから**先頭の金額を拾う（「払い」分割に依存しない）。6請求月すべてが請求額と一致することを `scratchpad` の replicate スクリプトで検証済み。
@@ -402,6 +403,7 @@ npm run build            # 本番ビルド確認
 - 税金：明細がある月は明細の額、無い月は見込み。見込みの初期値は前の明細から計算する（歩合の低めは0円）ので、家計の額をコードに書かない。低めの戻る額→12月度の臨時収入、ふるさと納税・不足→特別費（`tax_key` の行。`budget_amount` が0の間は計算した額、`actual_amount`=0 は消した印）、住民税の変化→給料の見込み。12月の明細を読み込むと、戻る額は手取りに入るので出さない。**2028年からの税の決まりは仮**（`RULES` に足す）。
 - 口座：給料が入る口座は `role='salary'`、無ければ名前に「楽天」「ゆうき」がある口座。
 - 前は settings に扶養の列が無く、古い設定の時給・上限が保存されていなかった（pages.sql で解決）。
+- **タブを切り替えても「読み込み中」を出さない**（オーナーの指摘で対処）：新しい画面の読み込みは必ず `src/lib/plan/load.ts` の `read.*` を使い、最初の表示は `seen.*`（`src/lib/cache.ts` が覚えている前回の内容）から出す。最新は裏で読み直して入れ替える。起動の直後に `prefetch` でほかのタブの分も読んでおく。端末には保存せず、サインアウトで消す。
 - `fetchAll`（db.ts）：Supabase は1回1000行までなので、カード明細と書き出しは続きも読む。
 
 ### 実データを当てて分かったこと（2026-11-09 の書き出し）

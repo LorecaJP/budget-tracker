@@ -2,19 +2,20 @@
   // 設定。えみのログインでは、データの書き出しと古い画面は出さない
   import { onMount } from 'svelte'
   import './hm.css'
+  import { read, seen } from '../../lib/plan/load'
   import { portal } from '../../lib/portal'
   import { supabase } from '../../lib/supabase'
   import { session } from '../../lib/session'
   import { getMonthStartDay } from '../../lib/month'
-  import { exportAllData, getFuyouConfig, saveFuyouConfig, saveSettings, type FuyouConfig } from '../../lib/db'
+  import { exportAllData, saveFuyouConfig, saveSettings, type FuyouConfig } from '../../lib/db'
   import { comma, num, todayIso } from '../../lib/plan/ui'
 
   let { onback, emi = false }: { onback?: () => void; emi?: boolean } = $props()
-  let cfg = $state<FuyouConfig | null>(null)
+  let cfg = $state<FuyouConfig | null>(seen.config() ?? null)
   let busy = $state(false), toast = $state('')
   const start = getMonthStartDay()
   const version = new Date(__BUILD_TIME__).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', dateStyle: 'medium', timeStyle: 'short' })
-  onMount(async () => { cfg = await getFuyouConfig() })
+  onMount(async () => { cfg = await read.config() })
   function flash(t: string) { toast = t; setTimeout(() => { if (toast === t) toast = '' }, 2600) }
   async function set(k: keyof FuyouConfig, v: number | null) {
     if (v && cfg && !busy) {
@@ -23,7 +24,7 @@
       if (error) { console.error(error); flash('保存できませんでした') }
       busy = false
     }
-    cfg = await getFuyouConfig()
+    cfg = await read.config()
   }
   async function setStart(d: number) {
     const { error } = await saveSettings({ month_start_day: d }, $session!.user.id)

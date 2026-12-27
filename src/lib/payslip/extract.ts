@@ -48,7 +48,7 @@ export async function extractPdfText(file: File): Promise<ExtractResult> {
     const text = tc.items.map(it => ('str' in it ? it.str : '')).join('\n')
     return { text, hasTextLayer: text.replace(/\s/g, '').length > 50 }
   } finally {
-    task.destroy()
+    await task.destroy()   // 待たないと、続けて次のPDFを開いた時に失敗することがある
   }
 }
 
@@ -80,7 +80,7 @@ export async function extractPdfRows(file: File): Promise<{ rows: string[]; text
     }
     return { rows, text: rows.join('\n') }
   } finally {
-    task.destroy()
+    await task.destroy()   // 待たないと、続けて次のPDFを開いた時に失敗することがある
   }
 }
 
@@ -112,6 +112,6 @@ export async function renderPdfFirstPage(file: File, targetWidth = 2200): Promis
     }
     return out as Blob
   } finally {
-    task.destroy()
+    await task.destroy()   // 待たないと、続けて次のPDFを開いた時に失敗することがある
   }
 }
