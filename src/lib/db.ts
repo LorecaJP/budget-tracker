@@ -6,6 +6,7 @@ import {
 } from './plan/allocation'
 import { withTaxItems, type HomeInput, type PotAmount } from './plan/home'
 import type { CardData, CardId, CardMonth, Installment } from './plan/cards'
+import { sameRows } from './cardcsv'
 import { linksOf, type PayMonth, type TaxData, type TaxInput } from './plan/tax'
 
 // 全部の行を読む（Supabase は1回に1000行までしか返さないため、続きも読む）
@@ -393,7 +394,8 @@ export async function replaceRakutenStatement(statementMonth: string, items: Rak
   }))
   const ins = await supabase.from('rakuten_transactions').insert(rows)
   if (ins.error) return ins
-  const ids = (old.data as RakutenTx[]).filter(r => (r.card ?? 'rakuten') === card).map(r => r.id)
+  // 消すのは、今回の明細と同じ行（日付・額・店）だけ。同じ月に楽天カードが2枚あるときに、もう1枚の分を消さないため
+  const ids = sameRows((old.data as RakutenTx[]).filter(r => (r.card ?? 'rakuten') === card), items).map(r => r.id)
   for (let i = 0; i < ids.length; i += 100) { const r = await supabase.from('rakuten_transactions').delete().in('id', ids.slice(i, i + 100)); if (r.error) return r }
   return ins
 }
@@ -609,6 +611,17 @@ export async function saveCardMonth(card: CardId, month: string, patch: Partial<
   return supabase.from('card_months').insert({ card, month, ...patch })
 }
 export async function insertInstallment(x: Omit<Installment, 'id'>) { return supabase.from('card_installments').insert(x) }
+// スキップ払いに変えて先の月に払う分。同じ明細を読み込み直した時は、前の分を直す
+export async function saveLater(card: CardId, statementMonth: string, later: { month: string; amount: number }[]) {
+  for (const l of later) {
+    const name = `スキップ払い（${Number(statementMonth.slice(5))}月の明細）`, row = { card, name, total: l.amount, monthly: l.amount, fee: 0, first_month: l.month }
+    const { data: found, error } = await supabase.from('card_installments').select('id').eq('card', card).eq('name', name).eq('first_month', l.month).limit(1)
+    if (error) return { error }
+    const r = found.length ? await supabase.from('card_installments').update(row).eq('id', found[0].id) : await supabase.from('card_installments').insert(row)
+    if (r.error) return r
+  }
+  return { error: null }
+}
 export async function deleteInstallment(id: string) { return supabase.from('card_installments').delete().eq('id', id) }
 
 // ---------- 税金（pages.sql） ----------
