@@ -12,7 +12,7 @@
   import { homeItems, needOf, salaryAccount, sumOf, type HomeInput } from '../../lib/plan/home'
   import { parseKey, periodOfDate } from '../../lib/plan/allocation'
   import type { Account, AccountRole } from '../../lib/types'
-  import { comma, num, todayIso, yen } from '../../lib/plan/ui'
+  import { amtText, comma, num, todayIso, yen } from '../../lib/plan/ui'
 
   let { onback }: { onback: () => void } = $props()
   const startDay = getMonthStartDay(), today = todayIso(), key = periodOfDate(today, startDay)
@@ -71,7 +71,7 @@
     </div>
     {#if l.length}
       <h2 class="hm-gh"><span>{title}</span>{yen(sumOf(l))}</h2>
-      <div class="hm-card">{#each l as i (i.id)}<div class="hm-l"><span>{i.name}<small>{i.dateLabel}</small></span><span>{i.approx ? '約' : ''}{yen(i.amount)}</span></div>{/each}</div>
+      <div class="hm-card">{#each l as i (i.id)}<div class="hm-l"><span>{i.name}<small>{i.dateLabel}</small></span><span>{amtText(i)}</span></div>{/each}</div>
     {/if}
     <div class="hm-end"></div>
   </Sheet>

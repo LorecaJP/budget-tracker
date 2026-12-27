@@ -104,6 +104,10 @@ describe('カードと税金のつなぎ', () => {
     expect(homeItems(inp(), '2026-12').map(i => [i.card, i.amount, i.approx])).toEqual([['jcb', 168000, false], ['rakuten', 62000, false]].sort((a, b) => (a[0] === 'rakuten' ? -1 : 1)))
     expect(homeItems(inp(), '2027-01').map(i => [i.amount, i.approx])).toEqual([[70000, true], [150000, true]])
   })
+  it('目安を入れていないカードは、分かっている分だけ（least）。何も無ければ 0', () => {
+    const i = inp({ rules: [rule('r', '楽天カード', 0, 27), rule('j', 'JCBカード', 0, 10)] }); i.cards!.installments = [{ id: 'x', card: 'jcb', name: 'ソファ', total: 20000, monthly: 20000, fee: 500, first_month: '2027-02' }]
+    expect(homeItems(i, '2027-01').map(x => [x.card, x.amount, x.approx, x.least])).toEqual([['rakuten', 0, true, true], ['jcb', 20500, true, true]])
+  })
   it('分割は先の月に上乗せ', () => {
     const i = inp(); i.cards!.installments = [{ id: 'x', card: 'jcb', name: 'ソファ', total: 40000, monthly: 20000, fee: 500, first_month: '2027-02' }]
     expect(homeItems(i, '2027-01').find(x => x.card === 'jcb')!.amount).toBe(170500)

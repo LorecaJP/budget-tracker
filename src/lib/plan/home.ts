@@ -5,7 +5,7 @@ import {
   bigDate, bigPayKey, dueDateIn, keyDiff, monthKey, parseKey, periodOfDate, periodRange, ruleInMonth, shiftKey,
   type AccountLite, type BigPayment, type PlanInput, type PlanRule,
 } from './allocation'
-import { average, billed, billMonth, billDate, cardOf, extraIn, NO_CARDS, usedForecast, type CardData, type CardId } from './cards'
+import { billed, billMonth, billDate, cardOf, extraIn, known, NO_CARDS, type CardData, type CardId } from './cards'
 import type { TaxLinks } from './tax'
 
 export type Source = 'salary' | 'savings' | 'bonus' | 'extra'
@@ -32,6 +32,7 @@ export interface HomeItem {
   name: string
   amount: number
   approx: boolean                // カードで、明細がまだ無い月
+  least: boolean                 // いま分かっている分だけの額（カード）
   saved: number                  // 取ってある額（特別費）
   date: string | null            // 日にち未定は null
   dateLabel: string
@@ -103,17 +104,17 @@ function sourceOf(inp: PlanInput, key: string, kind: 'payment' | 'big', id: stri
   return l?.source ?? (kind === 'payment' ? 'salary' : null)
 }
 
-// カードの、その月度の請求。決まった額（明細・手入力）が無ければ見込み（approx）
-export interface CardView { card: CardId; month: string; date: string; amount: number | null; approx: boolean; rule: PlanRule | null }
+// カードの、その月度の請求。決まった額（明細・手入力）が無ければ approx。
+// least＝いま分かっている分だけの額（このあと増える）。approx で least でないのは、オーナーが自分で入れた目安
+export interface CardView { card: CardId; month: string; date: string; amount: number | null; approx: boolean; least: boolean; rule: PlanRule | null }
 export function cardView(inp: HomeInput, card: CardId, key: string): CardView {
   const d = inp.cards ?? { ...NO_CARDS, totals: (inp.cardTotals ?? []).map(t => ({ ...t, card: 'rakuten' as const })) }
   const month = billMonth(card, key, inp.startDay)
   const rule = inp.rules.find(r => cardOf(r) === card && r.direction === 'out' && ruleInMonth(r, key, inp.startDay)) ?? null
   const line = rule ? inp.lines.find(l => l.period_month === key && l.payment_id === rule.id) : undefined
   const sure = line?.actual ?? billed(d, card, month)
-  const usual = rule?.amount ?? average(d, card, month)
-  const guess = line?.planned ?? usedForecast(d, card, month, usual) ?? (usual == null ? null : usual + extraIn(d, card, month))
-  return { card, month, date: billDate(card, key, inp.startDay), amount: sure ?? guess, approx: sure == null, rule }
+  const own = line?.planned ?? (rule?.amount ? rule.amount + extraIn(d, card, month) : null)   // 自分で入れた目安
+  return { card, month, date: billDate(card, key, inp.startDay), amount: sure ?? own ?? known(d, card, month), approx: sure == null, least: sure == null && own == null, rule }
 }
 
 export function homeItems(inp: HomeInput, key: string): HomeItem[] {
@@ -127,7 +128,7 @@ export function homeItems(inp: HomeInput, key: string): HomeItem[] {
     const day = r.due_day ?? (r.due_date ? Number(r.due_date.slice(8, 10)) : 99)
     items.push({
       id: `p:${r.id}`, kind: 'payment', refId: r.id, virtualYear: null, group: groupOf(r, inp.divisions), name: r.name,
-      key, card: c, amount: card?.amount ?? line?.actual ?? line?.planned ?? r.amount, approx: card?.approx ?? false,
+      key, card: c, amount: card?.amount ?? line?.actual ?? line?.planned ?? r.amount, approx: card?.approx ?? false, least: card?.least ?? false,
       saved: 0, date, dateLabel: date ? md(date) : `${parseKey(key).m}月中`,
       paid: date != null && date < today, accountId: r.account_id, payMethod: r.pay_method ?? '',
       source: sourceOf(inp, key, 'payment', r.id), ...look(r.name, r.icon, r.icon_color), repeat: null,
@@ -140,7 +141,7 @@ export function homeItems(inp: HomeInput, key: string): HomeItem[] {
     const date = b.due_day ? bigDate(b) : null
     items.push({
       id: virtualYear ? `v:${b.id}:${virtualYear}` : `b:${b.id}`, kind: 'big', refId: b.id, key, card: null, virtualYear, group: 'special', name: b.name,
-      amount: b.actual_amount ?? b.budget_amount, approx: false, saved: Math.min(b.saved_opening ?? 0, b.actual_amount ?? b.budget_amount),
+      amount: b.actual_amount ?? b.budget_amount, approx: false, least: false, saved: Math.min(b.saved_opening ?? 0, b.actual_amount ?? b.budget_amount),
       date, dateLabel: date ? md(date) : `${b.planned_month}月中`, paid: b.actual_amount != null || (date ? date < today : end < today),
       accountId: b.account_id, payMethod: b.pay_method ?? '', source: virtualYear ? null : sourceOf(inp, key, 'big', b.id),
       ...look(b.name, b.icon, b.icon_color), repeat: b.repeat ?? 'once', order: 0,

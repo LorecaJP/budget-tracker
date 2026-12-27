@@ -6,3 +6,6 @@ export const comma = (n: number | null | undefined) => (n == null ? '' : n.toLoc
 export const dec1 = (n: number) => (Math.round(n * 10) / 10).toLocaleString('ja-JP')
 export function todayIso(d = new Date()) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 export const hm = (t: number) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`
+// 金額の文字：まだ何も分からない＝まだ、いま分かっている分だけ＝「11,216円〜」、自分で入れた目安＝「約」
+export const amtText = (v: { amount: number | null; approx: boolean; least?: boolean }) =>
+  !v.approx ? (v.amount == null ? '―' : yen(v.amount)) : !v.amount ? 'まだ' : v.least ? `${yen(v.amount)}〜` : `約${yen(v.amount)}`

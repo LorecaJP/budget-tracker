@@ -2,7 +2,7 @@
   // 円グラフ（位置と大きさはいつも同じ）。左右のアイコンを押すと、中央に名前と金額
   import PlanIcon from './PlanIcon.svelte'
   import { RING, type RingSeg } from '../../lib/plan/home'
-  let { segs, hi = $bindable(null), name = '', amount, approx = false }: { segs: RingSeg[]; hi?: string | null; name?: string; amount: number; approx?: boolean } = $props()
+  let { segs, hi = $bindable(null), name = '', amount, approx = false, least = false }: { segs: RingSeg[]; hi?: string | null; name?: string; amount: number; approx?: boolean; least?: boolean } = $props()
   const yen = (n: number) => Math.round(n).toLocaleString('ja-JP') + '円'
 </script>
 
@@ -19,5 +19,5 @@
       <PlanIcon icon={s.icon} bg={s.bg} size={29} />{yen(s.amount)}
     </button>
   {/each}
-  <div class="hm-mid">{#if name}<span>{name}</span>{/if}<b class:long={approx || amount >= 1000000}>{approx ? '約' : ''}{yen(amount)}</b></div>
+  <div class="hm-mid">{#if name}<span>{name}</span>{/if}<b class:long={approx || amount >= 1000000}>{approx && !least ? '約' : ''}{yen(amount)}{approx && least ? '〜' : ''}</b></div>
 </div>

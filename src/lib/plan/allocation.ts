@@ -251,8 +251,8 @@ export interface PlanInput {
   lines: PlanLine[]
   funds: FundUse[]
   incomeActuals: IncomeActual[]
-  jcbTotals?: { month: string; amount: number; split?: number }[]   // JCB の請求の合計
-  cardTotals?: { month: string; amount: number; split?: number }[]   // 楽天カードの請求月（'YYYY-MM'＝引き落とされる月）ごとの合計
+  jcbTotals?: { month: string; amount: number }[]   // JCB の請求の合計
+  cardTotals?: { month: string; amount: number }[]   // 楽天カードの請求月（'YYYY-MM'＝引き落とされる月）ごとの合計
   accounts: AccountLite[]
 }
 
