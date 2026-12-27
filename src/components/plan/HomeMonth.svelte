@@ -20,7 +20,7 @@
   import { cardOf } from '../../lib/plan/cards'
   import { amtText } from '../../lib/plan/ui'
   import {
-    bonusMonth, byAccount, COLORS, GROUPS, guessIcon, homeItems, needOf, parseQuick, potsOf, RING, ringOf, SOURCES, sumOf,
+    byAccount, COLORS, GROUPS, guessIcon, homeItems, needOf, nextBonusMonth, parseQuick, potsOf, RING, ringOf, SOURCES, sourcesIn, sumOf,
     type Group, type HomeInput, type HomeItem, type Source,
   } from '../../lib/plan/home'
   import type { Account } from '../../lib/types'
@@ -85,7 +85,7 @@
   const slices = $derived(byAccount(items, accounts))
   const byMonth = $derived([...new Set(items.map(monthOf))].sort())
   const groups = $derived(view === 'box'
-    ? [{ id: 'none', name: 'まだ', items: items.filter(i => !i.source) }, ...SOURCES.map(s => ({ id: s.id as string, name: potName(s.id), items: items.filter(i => i.source === s.id) }))].filter(g => g.id !== 'none' || g.items.length)
+    ? [{ id: 'none', name: 'まだ', items: items.filter(i => !i.source) }, ...sourcesIn(key).map(s => ({ id: s.id as string, name: potName(s.id), items: items.filter(i => i.source === s.id) }))].filter(g => g.id !== 'none' || g.items.length)
     : special ? byMonth.map((k, n) => ({ id: k, name: `${n && parseKey(byMonth[n - 1]).y === parseKey(k).y ? '' : parseKey(k).y + '年'}${parseKey(k).m}月`, items: items.filter(i => monthOf(i) === k) }))
     : axis === 'account'
     ? slices.map(s => ({ id: s.id || 'none', name: s.name, items: s.items }))
@@ -262,12 +262,12 @@
 
   // 枠の額
   const pot = $derived(pots?.[potId] ?? null)
-  const potName = (s: Source, k = potKey) => (s === 'bonus' ? `${parseKey(bonusMonth(k)).m}月の賞与` : SOURCES.find(x => x.id === s)!.name)
+  const potName = (s: Source, k = potKey) => (s === 'bonus' ? `${parseKey(k).m}月の賞与` : SOURCES.find(x => x.id === s)!.name)
   // 特別費のページは月度が項目ごとに違うので、開いている・持ち上げている項目の月度の枠を見る
   // 枠の並び：特別費のページは、貯金とこれからの賞与2回
   const potList = $derived(special
-    ? [{ ...SOURCES[1], k: currentKey }, ...[bonusMonth(currentKey), shiftKey(bonusMonth(currentKey), 6)].map(k => ({ ...SOURCES[2], name: `${parseKey(k).m}月の賞与`, k }))]
-    : SOURCES.map(s => ({ ...s, k: key })))
+    ? [{ ...SOURCES[1], k: currentKey }, ...[nextBonusMonth(currentKey), shiftKey(nextBonusMonth(currentKey), 6)].map(k => ({ ...SOURCES[2], name: `${parseKey(k).m}月の賞与`, k }))]
+    : sourcesIn(key).map(s => ({ ...s, k: key })))
   function openPot(s: Source, k: string) { potId = s; potAt = k; open('pot') }
   const savingsAcc = $derived(accounts.find(a => a.role === 'savings') ?? null)
 
@@ -276,7 +276,7 @@
   let drag = $state<Drag | null>(null)
   let suppress = false, timer = 0
   const targets = $derived.by(() => {
-    if (axis !== 'account' || view === 'box') return SOURCES.map(s => ({ id: s.id as string, name: s.id === 'bonus' ? potName('bonus') : s.name, color: s.color, text: leftText(s.id) })).filter(s => !special || s.id !== 'salary')
+    if (axis !== 'account' || view === 'box') return sourcesIn(potKey).map(s => ({ id: s.id as string, name: s.id === 'bonus' ? potName('bonus') : s.name, color: s.color, text: leftText(s.id) })).filter(s => !special || s.id !== 'salary')
     const used = accounts.filter(a => inp?.rules.some(r => r.account_id === a.id) || inp?.bigs.some(b => b.account_id === a.id))
     return (used.length ? used : accounts).map(a => ({ id: a.id, name: a.name, color: a.color || '#8b8b92', text: yen(sumOf(items.filter(i => i.accountId === a.id))) }))
   })
@@ -493,7 +493,7 @@
         <div class="hm-f"><label for="hm-p">払い方</label><select id="hm-p" use:sync={it.payMethod} onchange={e => patchItem(it, { pay_method: e.currentTarget.value || null })}><option value="">決まっていない</option>{#each PAY as p (p)}<option>{p}</option>{/each}</select></div>
       </div>
       <div class="hm-card gap">
-        {#each SOURCES as s (s.id)}
+        {#each sourcesIn(potKey) as s (s.id)}
           <button class="hm-l src" aria-pressed={it.source === s.id} disabled={busy} onclick={() => setSource(it, it.source === s.id ? null : s.id)}><span>{potName(s.id)}</span><em>{pots?.[s.id].left != null ? '残り ' : ''}{leftText(s.id)}</em><i style:color={s.color}>{#if it.source === s.id}<PlanIcon icon="check" size={20} />{/if}</i></button>
         {/each}
       </div>

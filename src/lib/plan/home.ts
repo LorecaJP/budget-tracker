@@ -101,7 +101,7 @@ function groupOf(r: PlanRule, div: Record<string, string>): Group {
 function sourceOf(inp: PlanInput, key: string, kind: 'payment' | 'big', id: string): Source | null {
   const l = inp.lines.find(l => l.period_month === key && (kind === 'payment' ? l.payment_id === id : l.kind === 'big' && l.special_id === id))
   if (l?.source === 'none') return null
-  return l?.source ?? (kind === 'payment' ? 'salary' : null)
+  return (l?.source === 'bonus' && !isBonusMonth(key) ? null : l?.source) ?? (kind === 'payment' ? 'salary' : null)
 }
 
 // カードの、その月度の請求。決まった額（明細・手入力）が無ければ approx。
@@ -162,19 +162,22 @@ export interface Pot {
   total: number | null           // 入る額（null＝まだ分からない・入れていない）
   estimated: boolean             // 明細も手入力も無く、前の額から出した見込み
   left: number | null
-  potMonth: string               // 額を手で入れるときの月（賞与は支給月）
+  potMonth: string               // 額を手で入れるときの月
   items: { key: string; item: HomeItem }[]
 }
 function median(v: number[]): number {
   const s = [...v].sort((a, b) => a - b), m = s.length >> 1
   return s.length % 2 ? s[m] : Math.round((s[m - 1] + s[m]) / 2)
 }
-// その月を支える賞与の支給月（3月か9月のうち、その月以前で一番近いもの）
-export function bonusMonth(key: string): string {
+// 賞与の枠は、入る月（3月と9月）だけ。余りは住信SBIに移して「貯金」になるので、次の月へは繰り越さない（オーナーの決定）
+export const isBonusMonth = (key: string) => BONUS_MONTHS.includes(parseKey(key).m)
+// その月から先で、一番近い賞与の月
+export function nextBonusMonth(key: string): string {
   let k = key
-  while (!BONUS_MONTHS.includes(parseKey(k).m)) k = shiftKey(k, -1)
+  while (!isBonusMonth(k)) k = shiftKey(k, 1)
   return k
 }
+export const sourcesIn = (key: string) => SOURCES.filter(s => s.id !== 'bonus' || isBonusMonth(key))
 // 給料：明細があれば手取り。まだの人の分は、直近6回の手取りの真ん中（歩合で大きい月に引っぱられないため）
 export function salaryOf(inp: HomeInput, key: string): { total: number | null; estimated: boolean } {
   const acts = inp.incomeActuals.filter(a => /給料/.test(a.name))
@@ -211,11 +214,10 @@ export function potsOf(inp: HomeInput, key: string): Record<Source, Pot> {
     ({ source, total, estimated, potMonth, items, left: total == null ? null : total - items.reduce((s, x) => s + needOf(x.item), 0) })
 
   const sm = manual(key, 'salary'), sal = salaryOf(inp, key)
-  const bk = bonusMonth(key)
   const bonusActs = inp.incomeActuals.filter(a => /ボーナス|賞与/.test(a.name))
-  const bNow = bonusActs.filter(a => a.period_month === bk)
-  const bPrev = bonusActs.filter(a => keyDiff(a.period_month, bk) > 0).sort((a, b) => keyDiff(a.period_month, b.period_month))[0]
-  const bm = manual(bk, 'bonus') ?? (bNow.length ? sumOf(bNow) : undefined)
+  const bNow = bonusActs.filter(a => a.period_month === key)
+  const bPrev = bonusActs.filter(a => keyDiff(a.period_month, key) > 0).sort((a, b) => keyDiff(a.period_month, b.period_month))[0]
+  const bm = manual(key, 'bonus') ?? (bNow.length ? sumOf(bNow) : undefined)
   // 貯金：残高を入れた日より後に払うもの（1年と少し先まで）を引く。見ている月では変わらない
   // 年末調整で戻る額：明細にあればその額、無ければ見込み（低め）
   const backs = inp.incomeActuals.filter(a => a.period_month === key && a.category_id == null), back = backs.length ? sumOf(backs) : undefined
@@ -226,7 +228,7 @@ export function potsOf(inp: HomeInput, key: string): Record<Source, Pot> {
   return {
     salary: make('salary', sm ?? sal.total, sm == null && sal.estimated, key, pick([key], 'salary')),
     savings: make('savings', inp.savings?.balance ?? null, false, key, savItems),
-    bonus: make('bonus', bm ?? bPrev?.amount ?? null, bm == null && bPrev != null, bk, pick(range(bk, shiftKey(bk, 5)), 'bonus')),
+    bonus: isBonusMonth(key) ? make('bonus', bm ?? bPrev?.amount ?? null, bm == null && bPrev != null, key, pick([key], 'bonus')) : make('bonus', null, false, key, []),
     extra: make('extra', manual(key, 'extra') ?? refund ?? null, manual(key, 'extra') == null && refund != null && back == null, key, pick([key], 'extra')),
   }
 }
