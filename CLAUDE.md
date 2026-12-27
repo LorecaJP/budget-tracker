@@ -369,7 +369,7 @@ npm run build            # 本番ビルド確認
 ### 新しいホーム（2026-12-27 実装。決定版の1つ目）
 「新しい画面を試す」がオンのとき、ホームが `src/components/plan/HomeMonth.svelte` になる（②の `PlanMonth.svelte` は**もう表示していない**。口座の役割・年ごとの画面などの参考に残してあり、最後の片付けで消す）。オンのとき、えみのタブは扶養と設定だけ。
 - 計算は `src/lib/plan/home.ts`（純粋関数。テスト `home.test.ts`）、アイコンは `icons.ts`（Lucide）＋`PlanIcon.svelte`、保存は `db.ts` の「新しいホーム」の節。
-- 入れ物は **`supabase/home.sql`**（plan.sql の後に実行。列の追加と `plan_pots` だけで、既存データは変えない）。**本番DBには未適用**（未適用でも表示はでき、保存だけ「保存できませんでした」になる）。
+- 入れ物は **`supabase/home.sql`**（plan.sql の後に実行。列の追加と `plan_pots` だけで、既存データは変えない）。**本番DBに適用済み（2026-12-27。既存データは変わらず）**。
   - `plan_lines.source`＝その月のその項目を何で払うか（salary/savings/bonus/extra/none。空は、毎月の項目＝給料・特別費＝未定）。特別費は払う月の `kind='big'` の行に入れる。
   - `scheduled_payments` に `item_group`（固定費/変動費。空ならカテゴリの区分。おこづかい・カードは変動費）・`icon`・`icon_color`・`pay_method`・`start_month`・`end_month`。`special_expenses` に `icon`・`icon_color`・`pay_method`。
 - 枠の額：
