@@ -132,7 +132,14 @@
 .hm-del.sure { font-weight: 700 !important; }
 .hm-cvb { display: flex; align-items: center; gap: 8px; width: calc(100% - 24px); margin: 0 12px 14px !important; min-height: 50px; padding: 0 14px !important; background: var(--h-card) !important; border-radius: 12px; }
 .hm-cvb span { flex: 1; text-align: left; } .hm-cvb b { white-space: nowrap; }
-.hm-cover { position: sticky; top: 56px; z-index: 2; background: var(--h-bg); display: flex; flex-direction: column; align-items: center; padding: 0 20px 8px; } .hm-cover strong { font-size: 34px; line-height: 1.25; }
+.hm-cover { display: flex; align-items: baseline; justify-content: center; gap: 12px; padding: 4px 16px 10px; } .hm-cover strong { font-size: 36px; line-height: 1.15; letter-spacing: -.01em; }
+.hm-until { position: relative; display: flex; align-items: center; width: max-content; margin: 0 auto 14px; border-radius: 17px; background: var(--h-seg); } .hm-until select { appearance: none; -webkit-appearance: none; border: 0; background: none; margin: 0; padding: 0 36px 0 16px; min-height: 36px; font-size: 16px; text-align: center; } .hm-until option { color: #000; background: #fff; } .hm-until .hm-cv { position: absolute; right: 15px; pointer-events: none; }
+.hm-pils { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin: 0 16px; padding: 14px; background: var(--h-card); border-radius: 14px; } .hm-pils h2 { margin: 0 0 10px; font-size: 14px; font-weight: 400; } .hm-pils h2 b { display: block; font-size: 18px; letter-spacing: -.02em; white-space: nowrap; }
+.hm-pil { display: flex !important; flex-direction: column; gap: 2px; width: 100%; } .hm-pil span { flex: none; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; padding: 0 8px; overflow: hidden; border-radius: 7px; border-left: 5px solid var(--r); background: color-mix(in srgb, var(--r) 20%, var(--h-card)); line-height: 1.3; }
+.hm-pil b { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .hm-pil em { font-style: normal; font-size: 15px; white-space: nowrap; }
+.hm-pil .one { flex-direction: row; align-items: center; justify-content: space-between; gap: 6px; } .hm-pil .one b { font-size: 12px; min-width: 0; } .hm-pil .one em { font-size: 12px; flex: none; }
+.hm-pil .gap { border: 2px dashed var(--h-act); background: none; }
+.hm-trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px 16px 28px; } .hm-trio button { min-height: 48px; border-radius: 12px; background: var(--h-card); color: var(--h-act); font-size: 15px; font-weight: 600; text-align: center; white-space: nowrap; letter-spacing: -.03em; } .hm-trio button:disabled { color: var(--h-sec); }
 .hm-l.hm-cnt { justify-content: flex-start; text-align: left; } .hm-l.hm-cnt > i { flex: 0 0 20px; width: 20px; height: 20px; }
 .hm-l.hm-cnt > span { flex: 1 1 0; min-width: 0; padding: 7px 0; text-align: left; } .hm-l.hm-cnt > b { flex: none; min-width: 0; font-weight: 400; white-space: nowrap; }
 .hm-cnt[aria-pressed=false] :is(span, b) { color: var(--h-sec); }
