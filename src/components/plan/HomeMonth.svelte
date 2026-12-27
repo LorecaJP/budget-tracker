@@ -432,7 +432,7 @@
   </div>
 {/if}
 <Toast text={toast} />
-{#if cover && inp}<Cover {inp} {accounts} save={f => save(f)} onclose={() => cover = false} />{/if}
+{#if cover && inp}<Cover {inp} {accounts} {save} onclose={() => cover = false} />{/if}
 
 <!-- 下から出る画面 -->
 <dialog class="hm hm-dlg" bind:this={dlg} oncancel={commit} onclose={onClosed} onclick={e => { if (e.target === dlg && e.clientY < dlg!.getBoundingClientRect().top) closeSheet() }}>
