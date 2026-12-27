@@ -73,4 +73,9 @@ describe('日にち順の残り', () => {
     const car = rowId(c.big.find(i => i.name === '車検')!), r = stepsOf(c, new Set([car]), new Set(['later|2027-01']))
     expect(r.steps.map(s => [s.name, s.counted, s.after]).slice(2)).toEqual([['1月の給料残り', true, 385000], ['車検', false, 385000], ['JCBカード', true, 235000]])
   })
+  it('毎月の積立は、手元のお金の中で移るだけなので数えない', () => {
+    const d = big('d', 'ディズニー', 10, 5, 250000, { monthly_amount: 10000, created_at: '2026-10-27' })
+    const a = coverOf(inp(), accounts, '2027-02'), b = coverOf(inp({ bigs: [...inp().bigs, d] }), accounts, '2027-02')
+    expect(b).toEqual(a)
+  })
 })

@@ -34,7 +34,9 @@ export interface HomeItem {
   amount: number
   approx: boolean                // カードで、明細がまだ無い月
   least: boolean                 // いま分かっている分だけの額（カード）
-  saved: number                  // 取ってある額（特別費）
+  saved: number                  // 払う時までに取ってある額（特別費。毎月の積立の、これからの分も入る）
+  got: number                    // 今日までに貯まった額
+  saving: boolean                // 毎月の積立の行（「ディズニー貯金」など。refId は積み立てる特別費）
   date: string | null            // 日にち未定は null
   dateLabel: string
   paid: boolean
@@ -63,7 +65,7 @@ const GUESS: [RegExp, string, number][] = [
   [/ジム/, 'gym', 10], [/家賃|駐車/, 'home', 9], [/電気/, 'bolt', 2], [/浄水/, 'glass', 4], [/水道/, 'drop', 5], [/ガス|火災/, 'fire', 0],
   [/任意保険|自動車保険/, 'car', 3], [/保険/, 'shield', 3], [/携帯|iPhone|スマホ/i, 'phone', 11], [/wi-?fi|ネット/i, 'wifi', 6],
   [/定期|交通|電車/, 'train', 4], [/JCB/i, 'card', 5], [/カード/, 'card', 0], [/えみおこづかい/, 'wallet', 8], [/おこづかい/, 'wallet', 7],
-  [/健康|病院|歯/, 'heart', 8], [/ふるさと/, 'gift', 1], [/税/, 'doc', 10], [/車検|車|タイヤ/, 'car', 6], [/PlayStation|Nintendo|ゲーム/i, 'game', 6],
+  [/ディズニー/, 'star', 8], [/貯金/, 'bank', 3], [/健康|病院|歯/, 'heart', 8], [/ふるさと/, 'gift', 1], [/税/, 'doc', 10], [/車検|車|タイヤ/, 'car', 6], [/PlayStation|Nintendo|ゲーム/i, 'game', 6],
   [/iCloud|クラウド/i, 'cloud', 5], [/YouTube|Hulu|Netflix|動画/i, 'tv', 0], [/Claude|ChatGPT/i, 'pc', 1], [/アシェット/, 'box', 7],
   [/Amazon/i, 'box', 1], [/Microsoft|パソコン/i, 'pc', 5], [/更新/, 'key', 2], [/旅/, 'plane', 5], [/誕生|プレゼント/, 'gift', 8],
   [/美容|髪/, 'cut', 8], [/日用品|買い物/, 'bag', 4], [/交際/, 'baby', 1], [/食/, 'food', 1],
@@ -105,8 +107,25 @@ const UNSORTED_FROM = '2027-01'
 function sourceOf(inp: PlanInput, key: string, kind: 'payment' | 'big', id: string): Source | null {
   const l = inp.lines.find(l => l.period_month === key && (kind === 'payment' ? l.payment_id === id : l.kind === 'big' && l.special_id === id))
   if (l?.source === 'none') return null
-  return (l?.source === 'bonus' && !isBonusMonth(key) ? null : l?.source) ?? (kind === 'payment' && key < UNSORTED_FROM ? 'salary' : null)
+  return (l?.source === 'bonus' && !isBonusMonth(key) ? null : l?.source) ?? (kind === 'payment' && (key < UNSORTED_FROM || inp.rules.some(r => r.id === id && /貯金/.test(r.name))) ? 'salary' : null)   // 貯金は、最初から給料
 }
+
+// ---------- 毎月の積立（特別費の「毎月の積立」に額を入れたもの） ----------
+// 払う月度の前の月度まで、給料日に積み立てる。その月だけの額は plan_lines（積み立てる月度 × 特別費）の planned。
+// 始まりは、作った次の月度。くりかえしの次の回は、前の回を払った次の月度から
+interface SavePlan { big: BigPayment; virtualYear: number | null; start: string; pay: string; at: (key: string) => number; got: number; all: number }
+export function savePlans(inp: HomeInput, untilYear: number): SavePlan[] {
+  const { startDay, today } = inp, occ = occurrences(inp.bigs, untilYear), payOf = (b: BigPayment) => viaOf(inp, b)?.key ?? bigPayKey(b, startDay)
+  return occ.filter(o => o.big.monthly_amount).map(({ big: b, virtualYear }) => {
+    const pay = payOf(b), before = occ.filter(o => o.big.name === b.name && o.big.year < b.year).map(o => payOf(o.big)).sort().pop()
+    const made = /^\d{4}-\d{2}-\d{2}/.test(b.created_at ?? '') ? shiftKey(periodOfDate(b.created_at!.slice(0, 10), startDay), 1) : shiftKey(pay, -11)
+    const start = before ? shiftKey(before, 1) : made, ids = inp.bigs.filter(x => x.name === b.name).map(x => x.id)
+    const at = (key: string) => inp.lines.find(l => l.period_month === key && l.kind === 'big' && ids.includes(l.special_id!) && l.planned != null)?.planned ?? b.monthly_amount!
+    const sum = (ok: (k: string) => boolean) => { let n = b.saved_opening ?? 0; for (let k = start; k < pay; k = shiftKey(k, 1)) if (ok(k)) n += at(k); return n }
+    return { big: b, virtualYear, start, pay, at, got: sum(k => payday(k, startDay) <= today), all: sum(() => true) }
+  })
+}
+const payday = (key: string, startDay: number) => `${key}-${String(startDay).padStart(2, '0')}`
 
 // ---------- カードで払う特別費 ----------
 // 払い方でカードを選んだ特別費は、カードの請求に足して1回だけ数える。明細（請求額）が入った月は、その中に入っているので足さない。
@@ -191,19 +210,30 @@ function allItems(inp: HomeInput, key: string): HomeItem[] {
     items.push({
       id: `p:${r.id}`, kind: 'payment', refId: r.id, via: null, virtualYear: null, group: groupOf(r, inp.divisions), name: r.name,
       key, card: c, amount: card?.amount ?? line?.actual ?? line?.planned ?? r.amount, approx: card?.approx ?? false, least: card?.least ?? false,
-      saved: 0, date, dateLabel: date ? md(date) : `${parseKey(key).m}月中`,
+      saved: 0, got: 0, saving: false, date, dateLabel: date ? md(date) : `${parseKey(key).m}月中`,
       paid: date != null && date < today, accountId: r.account_id, payMethod: r.pay_method ?? '',
       source: sourceOf(inp, key, 'payment', r.id), ...look(r.name, r.icon, r.icon_color), repeat: null,
       order: (r.sort_order ?? 0) * 100 + (day >= startDay ? day - startDay : day + 31 - startDay),
     })
   }
+  const plans = savePlans(inp, parseKey(key).y + 2)
+  for (const p of plans) if (p.start <= key && key < p.pay) {
+    const date = payday(key, startDay), b = p.big, name = /貯金$/.test(b.name) ? b.name : `${b.name}貯金`
+    const l = inp.lines.find(l => l.period_month === key && l.kind === 'big' && l.special_id === b.id)
+    items.push({
+      id: `s:${b.id}`, kind: 'big', refId: b.id, key, card: null, via: null, virtualYear: null, group: 'fixed', name, amount: p.at(key), approx: false, least: false,
+      saved: 0, got: p.got, saving: true, date, dateLabel: md(date), paid: date < today, accountId: inp.accounts.find(a => a.role === 'savings')?.id ?? null, payMethod: '',
+      source: l?.source ? (l.source === 'none' ? null : l.source) : 'salary', ...look(b.name, b.icon, b.icon_color), repeat: null, order: 1e6,
+    })
+  }
   const end = periodRange(key, startDay).end
   for (const { big: b, virtualYear } of occurrences(inp.bigs, parseKey(key).y + 1)) {
     if (bigPayKey(b, startDay) !== key || (b.tax_key && b.actual_amount === 0)) continue   // 税金の項目は 0 円にして消す
-    const date = b.due_day ? bigDate(b) : null, v = viaOf(inp, b)
+    const date = b.due_day ? bigDate(b) : null, v = viaOf(inp, b), full = b.actual_amount ?? b.budget_amount
+    const plan = plans.find(p => p.big.id === b.id && p.virtualYear === virtualYear)
     items.push({
       id: virtualYear ? `v:${b.id}:${virtualYear}` : `b:${b.id}`, kind: 'big', refId: b.id, key, card: null, via: v && { card: v.card, date: billDate(v.card, v.key, startDay) }, virtualYear, group: 'special', name: b.name,
-      amount: b.actual_amount ?? b.budget_amount, approx: false, least: false, saved: Math.min(b.saved_opening ?? 0, b.actual_amount ?? b.budget_amount),
+      amount: b.actual_amount ?? b.budget_amount, approx: false, least: false, saved: Math.min(plan?.all ?? b.saved_opening ?? 0, full), got: Math.min(plan?.got ?? b.saved_opening ?? 0, full), saving: false,
       date, dateLabel: date ? md(date) : `${b.planned_month}月中`, paid: b.actual_amount != null || (date ? date < today : end < today),
       accountId: b.account_id, payMethod: b.pay_method ?? '', source: virtualYear ? null : sourceOf(inp, key, 'big', b.id),
       ...look(b.name, b.icon, b.icon_color), repeat: b.repeat ?? 'once', order: 0,
@@ -385,17 +415,18 @@ export function salaryAccount<T extends { id: string; name: string; role?: strin
 
 // ---------- 特別費のために、毎月いくら取り置くか ----------
 // これから2年の特別費を、お金が出る日の順に並べ、「どの支払いの時も足りる」一番小さい毎月の額を出す。取り置くのは毎月の給料日。
-//   いまの取り置きの残り（残高が入っていれば）は先に使う。給料・賞与・臨時収入・取り置きで払うと決めたものは、もう用意があるので入れない。
+//   いまの取り置きの残り（残高が入っていれば）は先に使う。給料・賞与・臨時収入・取り置きで払うと決めたものと、「毎月の積立」を入れたものは、別に用意するので入れない。
 //   ふるさと納税など、税金のページから出る項目は入れない（税金が減る分で戻るため）
 export interface AsidePay { name: string; date: string; amount: number }
 export interface Aside { monthly: number; until: string | null; times: number; total: number; have: number; entered: boolean; pays: AsidePay[]; level: number }   // until＝いちばんきつい支払いの日、level＝何年もならした額
 export function asideOf(inp: HomeInput): Aside {
   const { today, startDay } = inp, y = Number(today.slice(0, 4)), last = `${y + 2}${today.slice(4)}`
-  const left = potsOf(inp, periodOfDate(today, startDay)).savings.left, have = Math.max(0, left ?? 0)
+  const left = potsOf(inp, periodOfDate(today, startDay)).savings.left
+  const have = Math.max(0, (left ?? 0) - savePlans(inp, y + 1).reduce((s, p) => s + (p.pay >= periodOfDate(today, startDay) ? p.got : 0), 0))   // 「毎月の積立」で貯めている分は、別に使うので除く
   const all = occurrences(inp.bigs, y + 3).flatMap(({ big: b, virtualYear }) => {
     const v = viaOf(inp, b), amount = (b.actual_amount ?? b.budget_amount) - (left == null ? b.saved_opening ?? 0 : 0)
     const date = v ? billDate(v.card, v.key, startDay) : bigDate(b)
-    if (b.tax_key || amount <= 0 || date <= today || (!v && (b.actual_amount != null || (!virtualYear && sourceOf(inp, bigPayKey(b, startDay), 'big', b.id))))) return []
+    if (b.tax_key || b.monthly_amount || amount <= 0 || date <= today || (!v && (b.actual_amount != null || (!virtualYear && sourceOf(inp, bigPayKey(b, startDay), 'big', b.id))))) return []
     return [{ name: b.name, date, amount, months: b.repeat === 'yearly' ? 12 : b.repeat === 'every2y' ? 24 : 0 }]
   }).sort((a, b) => cmp(a.date, b.date))
   const times = (d: string) => {   // 今日より後、その日までの給料日の回数
