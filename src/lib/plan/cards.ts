@@ -20,7 +20,8 @@ export interface CardData {
 export const NO_CARDS: CardData = { totals: [], months: [], installments: [] }
 
 // 毎月の項目がどのカードか（印が無ければ名前で見分ける）
-export function cardOf(r: { name: string; card_source?: string | null }): CardId | null {
+export function cardOf(r: { name: string; card_source?: string | null; pay_method?: string | null }): CardId | null {
+  if (cardPaid(r.pay_method)) return null   // カードで払うもの（サブスク）。カードの請求の行ではない
   if (r.card_source === 'rakuten' || r.card_source === 'jcb') return r.card_source
   return /JCB/i.test(r.name) ? 'jcb' : /楽天カード/.test(r.name) ? 'rakuten' : null
 }
@@ -61,7 +62,7 @@ export function known(d: CardData, card: CardId, month: string): number | null {
   const used = d.months.find(x => x.card === card && x.month === month)?.used ?? 0
   return used + extraIn(d, card, month) || null
 }
-// 特別費の「払い方」で、カードを選んでいるか
+// 「払い方」で、カードを選んでいるか（特別費・サブスク）
 export const cardPaid = (payMethod: string | null | undefined): CardId | null => CARD_IDS.find(c => CARDS[c].name === payMethod) ?? null
 export const billKey = (card: CardId, month: string, startDay: number) => (CARDS[card].payDay >= startDay ? month : shiftKey(month, -1))   // billMonth の逆
 export const nextBillMonth = (card: CardId, today: string) => {   // 今日の買い物が入る請求の月
