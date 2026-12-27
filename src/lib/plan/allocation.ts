@@ -31,7 +31,7 @@ export interface PlanRule {
   pay_method?: string | null
   start_month?: string | null    // この月から出す（'YYYY-MM'。空＝ずっと前から）
   end_month?: string | null      // この月から先は出さない（空＝ずっと）
-  card_source?: 'rakuten' | null // 'rakuten'＝楽天カードの請求の合計を「実際の額」にする（作り替え④）
+  card_source?: 'rakuten' | 'jcb' | null // 'rakuten'＝楽天カードの請求の合計を「実際の額」にする（作り替え④）
 }
 
 export interface BigPayment {
@@ -50,6 +50,7 @@ export interface BigPayment {
   icon?: string | null
   icon_color?: number | null
   pay_method?: string | null
+  tax_key?: string | null        // 税金のページから出る項目（pages.sql）
   created_at?: string            // 積立を始める月の目安（無ければ払う月の12か月前から）
 }
 

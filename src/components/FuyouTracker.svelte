@@ -12,7 +12,7 @@
 
   const now = new Date()
   let year = $state(now.getFullYear())
-  let cfg = $state<FuyouConfig>({ hourly_wage: 1180, year_cap: 1030000 })
+  let cfg = $state<FuyouConfig>({ hourly_wage: 1180, year_cap: 1230000, month_hours: 82 })
   let txs = $state<Transaction[]>([])
   let details = $state<PayslipDetail[]>([])
   let loading = $state(true)
