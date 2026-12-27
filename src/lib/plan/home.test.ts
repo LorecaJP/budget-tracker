@@ -55,6 +55,12 @@ describe('枠', () => {
     // 賞与の無い月：枠は空。前に「賞与」にしていた支払いは、給料に戻る
     expect(potsOf(inp, '2026-10').bonus).toMatchObject({ total: null, left: null, items: [] }); expect(homeItems(inp, '2026-10')[0].source).toBe('salary')
   })
+  it('2027年1月度からは、毎月の支払いも最初は「まだ」。入れた分だけ給料から引く', () => {
+    const inp = input({ rules: [rule('a', { amount: 100 }), rule('b', { amount: 30 })], incomeActuals: [inc('2026-12', 'えみ給料', 500)], lines: [line('2027-01', 'payment', 'a', { source: 'salary' })] })
+    expect(homeItems(inp, '2026-12').map(i => i.source)).toEqual(['salary', 'salary'])
+    expect(homeItems(inp, '2027-01').map(i => [i.refId, i.source]).sort()).toEqual([['a', 'salary'], ['b', null]])
+    expect(potsOf(inp, '2027-01').salary.left).toBe(400); expect(potsOf(inp, '2027-02').salary.left).toBe(500)
+  })
   it('貯金：残高を入れた日より後に払うものだけ引く。取ってある額は引かない', () => {
     const inp = input({ savings: { accountId: 's', balance: 1000, date: '2027-01-05' }, bigs: [big('a', { planned_month: 1, due_day: 4, budget_amount: 100 }), big('b', { planned_month: 1, due_day: 20, budget_amount: 300, saved_opening: 100 })], lines: [line('2026-12', 'big', 'a', { source: 'savings' }), line('2026-12', 'big', 'b', { source: 'savings' })], today: '2027-01-06' })
     expect(potsOf(inp, '2027-05').savings.left).toBe(800)
