@@ -23,7 +23,7 @@
   import { billMonth, cardOf, CARD_IDS, CARDS } from '../../lib/plan/cards'
   import { amtText } from '../../lib/plan/ui'
   import {
-    byAccount, COLORS, GROUPS, guessIcon, homeItems, needOf, nextBonusMonth, parseQuick, potsOf, RING, ringOf, SOURCES, sourcesIn, specialItems, sumOf, chargesOn,
+    asideOf, byAccount, COLORS, GROUPS, guessIcon, homeItems, needOf, nextBonusMonth, parseQuick, potsOf, RING, ringOf, SOURCES, sourcesIn, specialItems, sumOf, chargesOn,
     type Group, type HomeInput, type HomeItem, type Source,
   } from '../../lib/plan/home'
   import type { Account } from '../../lib/types'
@@ -85,6 +85,7 @@
   // 手元のお金と支払い
   let cover = $state(false)
   const left = $derived(inp && !special ? totalsOf(coverOf(inp, accounts, coverPref.untilFrom(currentKey)), coverPref.off, coverPref.on) : null)
+  const aside = $derived(inp && special ? asideOf(inp) : null)
   const monthOf = (i: HomeItem) => i.date ? i.date.slice(0, 7) : shiftKey(i.key, 1)   // 日にち未定は、その月度の後半の月
   let potAt = $state<string | null>(null)
   const potKey = $derived(potAt ?? key)
@@ -219,7 +220,7 @@
   }
 
   // ---------- シート ----------
-  type Sheet = 'item' | 'icon' | 'months' | 'add' | 'pot' | null
+  type Sheet = 'aside' | 'item' | 'icon' | 'months' | 'add' | 'pot' | null
   let sheet = $state<Sheet>(null)
   let cur = $state('')
   let potId = $state<Source>('salary')
@@ -381,6 +382,10 @@
       <button class="hm-cvb" onclick={() => cover = true}><span>手元のお金と支払い</span><b>{left.entered ? `${left.left < 0 ? '足りない' : 'あまる'} ${yen(Math.abs(left.left))}` : '残高を入れる'}</b><i class="hm-cv next"></i></button>
     {/if}
 
+    {#if aside && (aside.until || aside.level)}
+      <button class="hm-cvb" onclick={() => open('aside')}><span>毎月取り置く額</span><b>{yen(aside.monthly)}</b><i class="hm-cv next"></i></button>
+    {/if}
+
     <div class="hm-ctl">
       {#if !special}
       <div class="hm-sw grow" role="group" aria-label="並べ方">
@@ -458,6 +463,21 @@
     {#if !special}<div class="hm-sw pad" role="group" aria-label="種類">{#each GROUPS as g (g.id)}<button aria-pressed={kind === g.id} onclick={() => kind = g.id}>{g.name}</button>{/each}</div>{/if}
     <div class="hm-big"><PlanIcon icon={guessIcon(quick.name).icon} bg={COLORS[guessIcon(quick.name).color]} size={76} /><strong>{quick.name || '―'}</strong><span>{quick.amount ? yen(quick.amount) : '金額'}・{quickWhen}</span></div>
     <button class="hm-go" disabled={!quickOk || busy} onclick={add}>足す</button>
+  {:else if sheet === 'aside' && aside}
+    {@const a = aside}
+    {@render top('毎月取り置く額')}
+    <div class="hm-big"><strong class="v">{yen(a.monthly)}</strong>{#if a.until}<span>{ymd(a.until)}まで</span>{/if}</div>
+    <div class="hm-card">
+      {#if a.until}<div class="hm-l"><span>それまでに払う額</span><span>{yen(a.total)}</span></div>{/if}
+      <button class="hm-l" onclick={() => openPot('savings', currentKey)}><span>いまの取り置き</span><span>{a.entered ? yen(a.have) : '残高を入れる'}</span></button>
+      {#if a.until}<div class="hm-l"><span>それまでの給料日</span><span>{a.times}回</span></div>{/if}
+      <div class="hm-l"><span>何年もならした額</span><span>{yen(a.level)}</span></div>
+    </div>
+    {#if a.pays.length}
+      <h2 class="hm-gh"><span>それまでに払うもの</span></h2>
+      <div class="hm-card">{#each a.pays as p (p.name + p.date)}<div class="hm-l"><span>{p.name}<small>{ymd(p.date)}</small></span><span>{yen(p.amount)}</span></div>{/each}</div>
+    {/if}
+    <div class="hm-end"></div>
   {:else if sheet === 'pot' && pot}
     {@render top(potName(potId))}
     <div class="hm-big"><strong class="v">{leftText(potId)}</strong>{#if pot.left != null}<span>残り</span>{/if}</div>

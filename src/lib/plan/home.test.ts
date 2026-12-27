@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { netIncomes, type BigPayment, type PlanLine, type PlanRule } from './allocation'
-import { byAccount, chargesOn, homeItems, nextBonusMonth, occurrences, parseQuick, potsOf, ringOf, RING, salaryOf, sourcesIn, specialItems, subDates, subList, withTaxItems, type HomeInput } from './home'
+import { asideOf, byAccount, chargesOn, homeItems, nextBonusMonth, occurrences, parseQuick, potsOf, ringOf, RING, salaryOf, sourcesIn, specialItems, subDates, subList, withTaxItems, type HomeInput } from './home'
 
 const rule = (id: string, o: Partial<PlanRule> = {}): PlanRule => ({ id, name: id, direction: 'out', amount: 1000, due_day: 27, account_id: null, category_id: null, ...o })
 const big = (id: string, o: Partial<BigPayment> = {}): BigPayment => ({ id, name: id, year: 2027, planned_month: 5, due_day: null, budget_amount: 10000, actual_amount: null, is_reserved: true, monthly_amount: null, saved_opening: 0, account_id: null, repeat: 'once', ...o })
@@ -186,5 +186,27 @@ describe('サブスク', () => {
     const bigs = [big('p', { name: 'PS', year: 2025, planned_month: 12, due_day: 29, budget_amount: 13900, repeat: 'yearly', pay_method: 'JCBカード' }), big('q', { name: '税金', repeat: 'yearly' }), big('t', { name: '2年ごと', year: 2026, planned_month: 6, due_day: 1, repeat: 'every2y', pay_method: 'JCBカード' })]
     const l = subList(inp([sub('iCloud+', 1800, 24, 'JCBカード'), sub('アシェット', 4596, 5, '楽天カード', { end_month: '2027-05' }), sub('終わった', 9, 5, '楽天カード', { end_month: '2026-12' })], { bigs }))
     expect(l.map(r => [r.name, r.monthly, r.next, r.year])).toEqual([['PS', false, '2026-12-29', 13900], ['アシェット', true, '2027-01-05', 4596 * 4], ['iCloud+', true, '2027-01-24', 21600], ['2年ごと', false, '2028-06-01', 0]])
+  })
+})
+
+describe('毎月取り置く額', () => {
+  const car = big('car', { name: '車検', planned_month: 8, due_day: 31, budget_amount: 80000, repeat: 'every2y' }), small = big('s', { name: '会費', planned_month: 2, due_day: 3, budget_amount: 6000, repeat: 'yearly' })
+  it('いちばんきつい支払いに間に合う額。1,000円の位に切り上げる', () => {
+    const a = asideOf(input({ bigs: [car, small] }))   // 8/31 までに 86,000円、給料日は 1〜8月の8回
+    expect(a).toMatchObject({ monthly: 11000, until: '2027-08-31', times: 8, total: 86000, have: 0, entered: false, level: 4000 }); expect(a.pays.map(p => p.name)).toEqual(['会費', '車検'])
+  })
+  it('すぐ来る支払いがきつければ、そちらに合わせる', () => expect(asideOf(input({ bigs: [car, { ...small, budget_amount: 30000 }] }))).toMatchObject({ monthly: 30000, until: '2027-02-03', times: 1 }))
+  it('取り置きの残高があれば先に使う。足りていれば0円', () => {
+    const at = (balance: number) => asideOf(input({ bigs: [car], savings: { accountId: 'n', balance, date: '2026-12-27' } }))
+    expect(at(40000)).toMatchObject({ monthly: 5000, have: 40000, entered: true }); expect(at(900000)).toMatchObject({ monthly: 0, until: null })
+  })
+  it('税金の項目、払い終えたもの、何で払うか決めたものは入れない。残高が無い時は、取ってある額を引く', () => {
+    expect(asideOf(input({ bigs: [{ ...car, tax_key: 'x' }, big('d', { actual_amount: 5000 })] })).until).toBeNull()
+    expect(asideOf(input({ bigs: [car], lines: [line('2027-08', 'big', 'car', { source: 'extra' })] })).until).toBe(null)
+    expect(asideOf(input({ bigs: [{ ...car, saved_opening: 40000 }] })).monthly).toBe(5000)
+  })
+  it('カードで払うものは、引き落としの日まで', () => {
+    const a = asideOf(input({ rules: [rule('j', { name: 'JCBカード', amount: 0, due_day: 10 })], bigs: [big('p', { name: 'PS', year: 2026, planned_month: 12, due_day: 29, budget_amount: 12000, pay_method: 'JCBカード' })] }))
+    expect(a).toMatchObject({ monthly: 12000, until: '2027-02-10', times: 1 })
   })
 })
