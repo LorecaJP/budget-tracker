@@ -34,7 +34,7 @@
   const items = $derived(inp ? homeItems(inp, key) : [])
   const salary = $derived(salaryAccount(accounts))
   const roleOf = (a: Account): AccountRole => (a.id === salary?.id ? 'salary' : a.role === 'savings' ? 'savings' : 'normal')
-  const ROLE: Record<AccountRole, string> = { salary: '給料が入る', savings: '貯金', normal: '支払い' }
+  const ROLE: Record<AccountRole, string> = { salary: '給料が入る', savings: '取り置き', normal: '支払い' }
   const moveTo = (id: string) => items.filter(i => i.accountId === id && i.source === 'salary').reduce((s, i) => s + needOf(i), 0)
   const moves = $derived(accounts.filter(a => a.id !== salary?.id).map(a => ({ a, v: moveTo(a.id) })).filter(m => m.v > 0))
   const title = `${parseKey(key).y}年${parseKey(key).m}月度`
