@@ -164,6 +164,17 @@ export function subDates(r: PlanRule, from: string, to: string): string[] {
   }
   return out
 }
+// ホームに見せる、その月度に払うサブスク。額はカードの請求の方で数えるので、合計には入れない（homeItems には出ない）
+export function subItems(inp: HomeInput, key: string): HomeItem[] {
+  const { startDay, today } = inp, r = periodRange(key, startDay)
+  return subsOf(inp).flatMap(s => subDates(s, r.start, r.end).map((date): HomeItem => {
+    const card = cardPaid(s.pay_method)!
+    return {
+      id: `u:${s.id}:${date}`, kind: 'payment', refId: s.id, key, card: null, via: { card, date: billDate(card, billKey(card, nextBillMonth(card, date), startDay), startDay) }, virtualYear: null, group: 'variable', name: s.name,
+      amount: s.amount, approx: false, least: false, saved: 0, got: 0, saving: false, date, dateLabel: md(date), paid: date < today, accountId: null, payMethod: s.pay_method ?? '', source: null, ...look(s.name, s.icon, s.icon_color), repeat: null, order: 0,
+    }
+  })).sort((a, b) => cmp(a.date!, b.date!) || cmp(a.name, b.name))
+}
 export interface SubRow { id: string; monthly: boolean; name: string; amount: number; next: string; card: CardId; icon: string; color: number; year: number }   // year＝これから1年で払う額
 // 今日から1年の分。毎年・2年ごとのものは、カードで払う特別費から出す（2回入れなくてよいように）
 export function subList(inp: HomeInput): SubRow[] {

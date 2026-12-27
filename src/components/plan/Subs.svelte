@@ -1,5 +1,6 @@
 <script lang="ts">
   // サブスクの一覧（カードのページから開く）。毎月のものはここで足す・直す。毎年のものは、カードで払う特別費から出す
+  import { untrack } from 'svelte'
   import Del from './Del.svelte'
   import PlanIcon from './PlanIcon.svelte'
   import Sheet from './Sheet.svelte'
@@ -10,8 +11,8 @@
   import { COLORS, guessIcon, subList, subsOf, sumOf, type HomeInput, type SubRow } from '../../lib/plan/home'
   import { comma, num, yen } from '../../lib/plan/ui'
 
-  let { inp, save, busy, onclose }: { inp: HomeInput; save: (f: () => PromiseLike<{ error: unknown }>) => Promise<boolean>; busy: boolean; onclose: () => void } = $props()
-  let at = $state<'list' | 'add' | { id: string }>('list')
+  let { inp, save, busy, start, onclose }: { inp: HomeInput; start?: string; save: (f: () => PromiseLike<{ error: unknown }>) => Promise<boolean>; busy: boolean; onclose: () => void } = $props()
+  let at = $state<'list' | 'add' | { id: string }>(untrack(() => (start ? { id: start } : 'list')))   // start＝ホームで押したサブスク
   const rows = $derived(subList(inp)), monthly = $derived(rows.filter(r => r.monthly)), yearly = $derived(rows.filter(r => !r.monthly))
   const cur = $derived(typeof at === 'object' ? subsOf(inp).find(r => r.id === (at as { id: string }).id) ?? null : null)
   const now = $derived(inp.today.slice(0, 7))

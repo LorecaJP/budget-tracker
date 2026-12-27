@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { netIncomes, type BigPayment, type PlanLine, type PlanRule } from './allocation'
-import { asideOf, byAccount, chargesOn, homeItems, nextBonusMonth, occurrences, parseQuick, potsOf, ringOf, RING, salaryOf, savePlans, sourcesIn, specialItems, subDates, subList, withTaxItems, type HomeInput } from './home'
+import { asideOf, byAccount, chargesOn, homeItems, nextBonusMonth, occurrences, parseQuick, potsOf, ringOf, RING, salaryOf, savePlans, sourcesIn, specialItems, subDates, subItems, subList, withTaxItems, type HomeInput } from './home'
 
 const rule = (id: string, o: Partial<PlanRule> = {}): PlanRule => ({ id, name: id, direction: 'out', amount: 1000, due_day: 27, account_id: null, category_id: null, ...o })
 const big = (id: string, o: Partial<BigPayment> = {}): BigPayment => ({ id, name: id, year: 2027, planned_month: 5, due_day: null, budget_amount: 10000, actual_amount: null, is_reserved: true, monthly_amount: null, saved_opening: 0, account_id: null, repeat: 'once', ...o })
@@ -181,6 +181,11 @@ describe('サブスク', () => {
   })
   it('名前に「楽天カード」とあっても、カードの請求の行と間違えない', () => {
     expect(homeItems(inp([sub('楽天カードの保険', 500, 5, 'JCBカード')]), '2027-01').map(x => [x.name, x.amount])).toEqual([['楽天カード', 0], ['JCBカード', 500]])
+  })
+  it('ホームに見せる分：その月度に払うもの。合計に入る方（homeItems）には出ない', () => {
+    const i = inp([sub('iCloud+', 1800, 24, 'JCBカード'), sub('YouTube', 700, 27, 'JCBカード'), sub('Claude', 3000, 23, '楽天カード', { start_month: '2027-02' })])
+    expect(subItems(i, '2026-12').map(x => [x.name, x.date, x.via!.date])).toEqual([['YouTube', '2026-12-27', '2027-02-10'], ['iCloud+', '2027-01-24', '2027-03-10']])
+    expect(homeItems(i, '2026-12').map(x => x.name)).toEqual(['楽天カード', 'JCBカード'])
   })
   it('一覧：次に払う日の順。毎年のものは特別費から次の1回だけ。1年の合計は終わる月までで数える', () => {
     const bigs = [big('p', { name: 'PS', year: 2025, planned_month: 12, due_day: 29, budget_amount: 13900, repeat: 'yearly', pay_method: 'JCBカード' }), big('q', { name: '税金', repeat: 'yearly' }), big('t', { name: '2年ごと', year: 2026, planned_month: 6, due_day: 1, repeat: 'every2y', pay_method: 'JCBカード' })]
