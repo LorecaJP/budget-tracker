@@ -4,6 +4,7 @@ import type { Repeat, AccountRole } from './types'
 import {
   netIncomes, type PlanInput, type PlanLine, type FundUse, type PlanRule, type BigPayment, type TxLite,
 } from './plan/allocation'
+import type { HomeInput, PotAmount } from './plan/home'
 
 // ---------- 取得 ----------
 export async function listAccounts(includeArchived = false): Promise<Account[]> {
@@ -189,6 +190,7 @@ export interface SpecialExpense {
   // 作り替え§12（plan.sql で追加。未適用なら undefined）
   due_day?: number | null; repeat?: Repeat; monthly_amount?: number | null
   saved_opening?: number; account_id?: string | null; created_at?: string
+  icon?: string | null; icon_color?: number | null; pay_method?: string | null   // home.sql
 }
 export async function listSpecialExpenses(year: number): Promise<SpecialExpense[]> {
   const { data } = await supabase.from('special_expenses').select('*')
@@ -399,7 +401,7 @@ export async function exportAllData(): Promise<Record<string, unknown>> {
   const tables = [
     'settings', 'accounts', 'categories', 'budgets', 'recurring_rules',
     'transactions', 'special_expenses', 'scheduled_payments', 'payslip_details',
-    'rakuten_transactions', 'shifts', 'fuyou_overrides', 'plan_lines', 'fund_uses',
+    'rakuten_transactions', 'shifts', 'fuyou_overrides', 'plan_lines', 'fund_uses', 'plan_pots',
   ]
   const out: Record<string, unknown> = { app: 'yutori', schema: 1, exported_at: new Date().toISOString() }
   const errors: Record<string, string> = {}
@@ -423,6 +425,7 @@ export async function listPlanRules(): Promise<PlanRule[]> {
     id: r.id, name: r.name, direction: r.direction ?? 'out', amount: r.amount,
     due_day: r.due_day, due_date: r.due_date, account_id: r.account_id, category_id: r.category_id,
     active: r.active ?? true, sort_order: r.sort_order ?? 0, card_source: r.card_source ?? null,
+    item_group: r.item_group, icon: r.icon, icon_color: r.icon_color, pay_method: r.pay_method, start_month: r.start_month, end_month: r.end_month,
   }))
 }
 
@@ -435,6 +438,7 @@ export async function listBigPayments(): Promise<BigPayment[]> {
     budget_amount: b.budget_amount, actual_amount: b.actual_amount, is_reserved: b.is_reserved,
     monthly_amount: b.monthly_amount ?? null, saved_opening: b.saved_opening ?? 0,
     account_id: b.account_id ?? null, repeat: b.repeat ?? 'once', created_at: b.created_at,
+    icon: b.icon, icon_color: b.icon_color, pay_method: b.pay_method,
   }))
 }
 
@@ -494,4 +498,74 @@ export async function loadPlanInput(startDay: number, today: string): Promise<Pl
   for (const r of (cardRes.data ?? []) as { statement_month: string; amount: number }[]) cardMap.set(r.statement_month, (cardMap.get(r.statement_month) ?? 0) + r.amount)
   const cardTotals = [...cardMap.entries()].map(([month, amount]) => ({ month, amount }))
   return { startDay, today, rules, bigs, lines, funds, incomeActuals, accounts, cardTotals }
+}
+
+// ---------- 新しいホーム（home.sql） ----------
+// 計算に要るものをまとめて読む。plan_pots や列が未適用でも動く（空になるだけ）
+export async function loadHomeInput(startDay: number, today: string): Promise<{ inp: HomeInput; accounts: Account[] }> {
+  const [plan, accounts, cats, pots, alive] = await Promise.all([
+    loadPlanInput(startDay, today), listAccounts(), listCategories(true), supabase.from('plan_pots').select('*'),
+    supabase.from('scheduled_payments').select('id').limit(1),
+  ])
+  if (alive.error) throw alive.error   // 通信できない時に「0円」と見せない（ほかの取得は失敗すると空になるため）
+  const s = accounts.find(a => a.role === 'savings')
+  return {
+    accounts,
+    inp: {
+      ...plan,
+      divisions: Object.fromEntries(cats.map(c => [c.id, c.division])),
+      pots: (pots.data ?? []) as PotAmount[],
+      savings: s && s.balance != null ? { accountId: s.id, balance: s.balance, date: s.balance_date ?? null } : null,
+    },
+  }
+}
+// 月×項目の行の一部だけを保存する（ほかの列は変えない）
+export async function patchPlanLine(month: string, kind: 'payment' | 'big', id: string, patch: Partial<Pick<PlanLine, 'planned' | 'actual' | 'source'>>) {
+  const col = kind === 'payment' ? 'payment_id' : 'special_id'
+  const { data: found, error } = await supabase.from('plan_lines').select('id').eq('period_month', month).eq('kind', kind).eq(col, id).limit(1)
+  if (error) return { error }
+  const row = { ...patch, updated_at: new Date().toISOString() }
+  if (found.length) return supabase.from('plan_lines').update(row).eq('id', found[0].id)
+  return supabase.from('plan_lines').insert({ ...row, period_month: month, kind, [col]: id })
+}
+// 毎月の額を month から先すべてに使う。前の月の額は変わらないように、keep の月へ今までの額を書いておく
+export async function changeRuleAmountFrom(ruleId: string, month: string, amount: number, oldAmount: number, keep: string[]) {
+  const have = await supabase.from('plan_lines').select('id,period_month,planned').eq('kind', 'payment').eq('payment_id', ruleId).lt('period_month', month)
+  if (have.error) return have
+  const rows = have.data as { id: string; period_month: string; planned: number | null }[]
+  const fill = rows.filter(r => r.planned == null).map(r => r.id)
+  if (fill.length) { const r = await supabase.from('plan_lines').update({ planned: oldAmount }).in('id', fill); if (r.error) return r }
+  const miss = keep.filter(k => k < month && !rows.some(r => r.period_month === k))
+  if (miss.length) {
+    const r = await supabase.from('plan_lines').insert(miss.map(k => ({ period_month: k, kind: 'payment', payment_id: ruleId, planned: oldAmount })))
+    if (r.error) return r
+  }
+  const upd = await supabase.from('scheduled_payments').update({ amount }).eq('id', ruleId)
+  if (upd.error) return upd
+  return supabase.from('plan_lines').update({ planned: null }).eq('kind', 'payment').eq('payment_id', ruleId).gte('period_month', month)
+}
+export async function insertPlanRule(r: Partial<ScheduledPayment>) {
+  return supabase.from('scheduled_payments').insert(r).select('id').single()
+}
+export async function patchPlanRule(id: string, patch: Partial<ScheduledPayment>) {
+  return supabase.from('scheduled_payments').update(patch).eq('id', id)
+}
+export async function insertBig(b: Partial<SpecialExpense>) {
+  return supabase.from('special_expenses').insert(b).select('id').single()
+}
+export async function patchBig(id: string, patch: Partial<SpecialExpense>) {
+  return supabase.from('special_expenses').update(patch).eq('id', id)
+}
+// 枠に入る額の手入力（null で消す＝明細か見込みに戻る）
+export async function savePot(month: string, source: PotAmount['source'], amount: number | null) {
+  if (amount == null) return supabase.from('plan_pots').delete().eq('period_month', month).eq('source', source)
+  const { data: found, error } = await supabase.from('plan_pots').select('id').eq('period_month', month).eq('source', source).limit(1)
+  if (error) return { error }
+  if (found.length) return supabase.from('plan_pots').update({ amount }).eq('id', found[0].id)
+  return supabase.from('plan_pots').insert({ period_month: month, source, amount })
+}
+// 「貯金」の枠に使う口座は1つだけ
+export async function setSavingsAccount(id: string) {
+  const r = await supabase.from('accounts').update({ role: 'normal' }).eq('role', 'savings').neq('id', id)
+  return r.error ? r : setAccountRole(id, 'savings')
 }

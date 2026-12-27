@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest'
+import type { BigPayment, PlanLine, PlanRule } from './allocation'
+import { byAccount, bonusMonth, homeItems, occurrences, parseQuick, potsOf, ringOf, RING, type HomeInput } from './home'
+
+const rule = (id: string, o: Partial<PlanRule> = {}): PlanRule => ({ id, name: id, direction: 'out', amount: 1000, due_day: 27, account_id: null, category_id: null, ...o })
+const big = (id: string, o: Partial<BigPayment> = {}): BigPayment => ({ id, name: id, year: 2027, planned_month: 5, due_day: null, budget_amount: 10000, actual_amount: null, is_reserved: true, monthly_amount: null, saved_opening: 0, account_id: null, repeat: 'once', ...o })
+const line = (month: string, kind: 'payment' | 'big', id: string, o: Partial<PlanLine> = {}): PlanLine => ({ period_month: month, kind, payment_id: kind === 'payment' ? id : null, special_id: kind === 'big' ? id : null, planned: null, actual: null, allocated: null, ...o })
+const input = (o: Partial<HomeInput> = {}): HomeInput => ({ startDay: 25, today: '2026-12-27', rules: [], bigs: [], lines: [], funds: [], incomeActuals: [], accounts: [], divisions: {}, pots: [], savings: null, ...o })
+
+describe('homeItems', () => {
+  it('固定費→変動費→特別費の順で、毎月同じ並び', () => {
+    const inp = input({ rules: [rule('食費', { category_id: 'v', due_day: null }), rule('家賃', { due_day: 4 }), rule('電気', { due_day: 27 })], bigs: [big('車検', { planned_month: 1, due_day: 20 })], divisions: { v: 'variable' } })
+    expect(homeItems(inp, '2026-12').map(i => i.name)).toEqual(['電気', '家賃', '食費', '車検'])
+    expect(homeItems(inp, '2027-03').map(i => i.name)).toEqual(['電気', '家賃', '食費'])
+  })
+  it('その月だけの額・実際の額が決まりの額より優先', () => {
+    const inp = input({ rules: [rule('a')], lines: [line('2027-01', 'payment', 'a', { planned: 500 }), line('2027-02', 'payment', 'a', { planned: 500, actual: 700 })] })
+    expect(['2026-12', '2027-01', '2027-02'].map(k => homeItems(inp, k)[0].amount)).toEqual([1000, 500, 700])
+  })
+  it('始まりと終わりの月', () => {
+    const inp = input({ rules: [rule('a', { start_month: '2027-01', end_month: '2027-03' })] })
+    expect(['2026-12', '2027-01', '2027-02', '2027-03'].map(k => homeItems(inp, k).length)).toEqual([0, 1, 1, 0])
+  })
+  it('何で払うか：毎月は給料、特別費は未定が最初。none は未定', () => {
+    const inp = input({ rules: [rule('a'), rule('c')], bigs: [big('b', { planned_month: 1 })], lines: [line('2026-12', 'payment', 'c', { source: 'none' })] })
+    expect(homeItems(inp, '2026-12').map(i => i.source)).toEqual(['salary', null, null])
+  })
+})
+
+describe('くりかえし', () => {
+  it('先の年の分を出し、次の行があればそこで引き継ぐ', () => {
+    const l = occurrences([big('x', { name: 'x', year: 2026, repeat: 'yearly' }), big('x2', { name: 'x', year: 2028 })], 2030)
+    expect(l.map(o => [o.big.id, o.virtualYear])).toEqual([['x', null], ['x', 2027], ['x2', null]])
+  })
+  it('2年ごと', () => expect(occurrences([big('x', { year: 2026, repeat: 'every2y' })], 2030).map(o => o.virtualYear)).toEqual([null, 2028, 2030]))
+  it('先の年の分は実際の額・取ってある額を引き継がない', () => {
+    const i = homeItems(input({ bigs: [big('x', { year: 2026, repeat: 'yearly', actual_amount: 12000, saved_opening: 3000 })] }), '2027-04')[0]
+    expect([i.id, i.amount, i.saved, i.paid]).toEqual(['v:x:2027', 10000, 0, false])
+  })
+})
+
+describe('枠', () => {
+  const inc = (period_month: string, name: string, amount: number) => ({ period_month, category_id: name, name, amount })
+  it('給料：明細があれば手取り、無い人は直近の真ん中（歩合の月に引っぱられない）', () => {
+    const inp = input({ rules: [rule('a', { amount: 100 })], incomeActuals: [inc('2026-06', 'ゆうき給料', 250), inc('2026-07', 'ゆうき給料', 1200), inc('2026-08', 'ゆうき給料', 260), inc('2026-12', 'えみ給料', 90)] })
+    const p = potsOf(inp, '2026-12').salary
+    expect([p.total, p.estimated, p.left]).toEqual([350, true, 250])
+  })
+  it('賞与：3月と9月。次の賞与の前の月まで、同じ賞与から引く', () => {
+    expect(['2026-08', '2026-09', '2027-02', '2027-03'].map(bonusMonth)).toEqual(['2026-03', '2026-09', '2026-09', '2027-03'])
+    const inp = input({ rules: [rule('a', { amount: 100 })], incomeActuals: [inc('2026-09', 'ボーナス', 1000)], lines: ['2026-10', '2027-02', '2027-03'].map(k => line(k, 'payment', 'a', { source: 'bonus' })) })
+    expect(potsOf(inp, '2026-12').bonus.left).toBe(800)
+    expect(potsOf(inp, '2027-04').bonus).toMatchObject({ total: 1000, estimated: true, left: 900 })
+  })
+  it('貯金：残高を入れた日より後に払うものだけ引く。取ってある額は引かない', () => {
+    const inp = input({ savings: { accountId: 's', balance: 1000, date: '2027-01-05' }, bigs: [big('a', { planned_month: 1, due_day: 4, budget_amount: 100 }), big('b', { planned_month: 1, due_day: 20, budget_amount: 300, saved_opening: 100 })], lines: [line('2026-12', 'big', 'a', { source: 'savings' }), line('2026-12', 'big', 'b', { source: 'savings' })], today: '2027-01-06' })
+    expect(potsOf(inp, '2027-05').savings.left).toBe(800)
+  })
+  it('手で入れた額が優先。臨時収入は入れるまで null', () => {
+    const inp = input({ pots: [{ period_month: '2026-12', source: 'salary', amount: 5 }] })
+    expect(potsOf(inp, '2026-12').salary.total).toBe(5)
+    expect(potsOf(inp, '2026-12').extra.left).toBe(null)
+  })
+})
+
+describe('円', () => {
+  it('左右は最大6個。7個からは大きい5個＋ほか。合計は変わらない', () => {
+    const inp = input({ rules: Array.from({ length: 40 }, (_, n) => rule(`r${n}`, { amount: 100 + n })) })
+    const items = homeItems(inp, '2026-12'), seg = ringOf(items)
+    expect(seg.length).toBe(6)
+    expect(seg.find(s => s.icon === 'more')?.name).toBe('ほか35件')
+    expect(seg.reduce((s, x) => s + x.amount, 0)).toBe(items.reduce((s, x) => s + x.amount, 0))
+    expect(seg.every(s => s.top >= 0 && s.top + 48 <= RING.h)).toBe(true)
+  })
+  it('1つだけ・0円でも壊れない', () => {
+    expect(ringOf(homeItems(input({ rules: [rule('a')] }), '2026-12'))[0].path).not.toContain('NaN')
+    expect(ringOf(homeItems(input({ rules: [rule('a', { amount: 0 })] }), '2026-12'))).toEqual([])
+  })
+  it('口座ごと：知らない口座は「決まっていない」に入れる', () => {
+    const l = byAccount(homeItems(input({ rules: [rule('a', { account_id: 'y' }), rule('b', { account_id: 'gone' })] }), '2026-12'), [{ id: 'y', name: 'ゆうちょ' }])
+    expect(l.map(a => [a.id, a.amount])).toEqual([['y', 1000], ['', 1000]])
+  })
+})
+
+describe('1行の入力', () => {
+  const q = (t: string) => parseQuick(t, '2026-12-27')
+  it('読み取り', () => {
+    expect(q('車検 12万 9月')).toEqual({ name: '車検', amount: 120000, year: 2027, month: 9, day: null })
+    expect(q('ジム　８０００円　２７日')).toEqual({ name: 'ジム', amount: 8000, year: null, month: null, day: 27 })
+    expect(q('Microsoft 365 21,300円 2/14')).toEqual({ name: 'Microsoft 365', amount: 21300, year: 2027, month: 2, day: 14 })
+    expect(q('旅行 1.5万 来月10日')).toEqual({ name: '旅行', amount: 15000, year: 2027, month: 1, day: 10 })
+    expect(q('更新料 2028年7月 25000')).toEqual({ name: '更新料', amount: 25000, year: 2028, month: 7, day: null })
+    expect(q('病院 5000 12/29').year).toBe(2026)
+  })
+})
