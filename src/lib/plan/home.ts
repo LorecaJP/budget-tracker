@@ -14,7 +14,7 @@ export const GROUPS: { id: Group; name: string }[] = [
   { id: 'fixed', name: '固定費' }, { id: 'variable', name: '変動費' }, { id: 'special', name: '特別費' },
 ]
 export const SOURCES: { id: Source; name: string; color: string }[] = [
-  { id: 'salary', name: '給料', color: '#2F8F46' }, { id: 'savings', name: '貯金', color: '#1C7FC4' },
+  { id: 'salary', name: '給料', color: '#2F8F46' }, { id: 'savings', name: '取り置き', color: '#1C7FC4' },
   { id: 'bonus', name: '賞与', color: '#D9730D' }, { id: 'extra', name: '臨時収入', color: '#C63C86' },
 ]
 export const COLORS = ['#D9382E', '#D5641A', '#B07D0A', '#2F8F46', '#0E8A8A', '#1C7FC4', '#3D56C9', '#7A4BC2', '#B83F86', '#8A6248', '#5F6670', '#1D1D1F']
