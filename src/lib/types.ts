@@ -64,6 +64,13 @@ export interface ScheduledPayment {
   card_source?: 'rakuten' | null   // 作り替え④：楽天カードの請求の合計を実際の額に（plan.sql 10）。未適用なら undefined
   sort_order?: number
   active?: boolean
+  // 新しいホーム（home.sql で追加。未適用なら undefined）
+  item_group?: 'fixed' | 'variable' | null
+  icon?: string | null
+  icon_color?: number | null
+  pay_method?: string | null
+  start_month?: string | null
+  end_month?: string | null
 }
 
 // 楽天カード明細（家計簿本体とは別管理の分析用テーブル）

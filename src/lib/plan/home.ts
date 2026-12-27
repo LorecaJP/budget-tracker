@@ -1,0 +1,272 @@
+// 新しいホーム（CLAUDE.md §12「画面の設計の決定版」）の計算。UI・DBから切り離した純粋関数だけを置く（テスト：home.test.ts）。
+//   項目（HomeItem）: その月に払うもの1つ。毎月の項目（scheduled_payments）か、特別費（special_expenses）。
+//   枠（Pot）       : 何で払うか＝給料・貯金・賞与・臨時収入。項目を枠に入れると、枠の残りが減る。
+import {
+  bigDate, bigPayKey, cardActual, dueDateIn, keyDiff, monthKey, parseKey, periodOfDate, periodRange, ruleInMonth, shiftKey,
+  type AccountLite, type BigPayment, type PlanInput, type PlanRule,
+} from './allocation'
+
+export type Source = 'salary' | 'savings' | 'bonus' | 'extra'
+export type Group = 'fixed' | 'variable' | 'special'
+export const GROUPS: { id: Group; name: string }[] = [
+  { id: 'fixed', name: '固定費' }, { id: 'variable', name: '変動費' }, { id: 'special', name: '特別費' },
+]
+export const SOURCES: { id: Source; name: string; color: string }[] = [
+  { id: 'salary', name: '給料', color: '#2F8F46' }, { id: 'savings', name: '貯金', color: '#1C7FC4' },
+  { id: 'bonus', name: '賞与', color: '#D9730D' }, { id: 'extra', name: '臨時収入', color: '#C63C86' },
+]
+export const COLORS = ['#D9382E', '#D5641A', '#B07D0A', '#2F8F46', '#0E8A8A', '#1C7FC4', '#3D56C9', '#7A4BC2', '#B83F86', '#8A6248', '#5F6670', '#1D1D1F']
+export const GRAY = '#8b8b92'
+const BONUS_MONTHS = [3, 9]
+
+export interface HomeItem {
+  id: string                     // 'p:…'＝毎月の項目 / 'b:…'＝特別費 / 'v:…:年'＝くりかえしから出した先の年の分（まだDBに無い）
+  kind: 'payment' | 'big'
+  refId: string
+  virtualYear: number | null
+  group: Group
+  name: string
+  amount: number
+  approx: boolean                // カードで、明細がまだ無い月
+  saved: number                  // 取ってある額（特別費）
+  date: string | null            // 日にち未定は null
+  dateLabel: string
+  paid: boolean
+  accountId: string | null
+  payMethod: string
+  source: Source | null
+  icon: string
+  color: number
+  repeat: BigPayment['repeat'] | null
+  order: number
+}
+
+// 枠の額の手入力（plan_pots）
+export interface PotAmount { period_month: string; source: 'salary' | 'bonus' | 'extra'; amount: number }
+export interface Savings { accountId: string; balance: number; date: string | null }
+export interface HomeInput extends PlanInput {
+  divisions: Record<string, string>      // category_id → 会計区分（固定費/変動費の見分け）
+  pots: PotAmount[]
+  savings: Savings | null
+}
+
+// ---------- アイコンの自動判定 ----------
+const GUESS: [RegExp, string, number][] = [
+  [/ジム/, 'gym', 10], [/家賃|駐車/, 'home', 9], [/電気/, 'bolt', 2], [/浄水/, 'glass', 4], [/水道/, 'drop', 5], [/ガス|火災/, 'fire', 0],
+  [/任意保険|自動車保険/, 'car', 3], [/保険/, 'shield', 3], [/携帯|iPhone|スマホ/i, 'phone', 11], [/wi-?fi|ネット/i, 'wifi', 6],
+  [/定期|交通|電車/, 'train', 4], [/JCB/i, 'card', 5], [/カード/, 'card', 0], [/えみおこづかい/, 'wallet', 8], [/おこづかい/, 'wallet', 7],
+  [/健康|病院|歯/, 'heart', 8], [/ふるさと/, 'gift', 1], [/税/, 'doc', 10], [/車検|車|タイヤ/, 'car', 6], [/PlayStation|Nintendo|ゲーム/i, 'game', 6],
+  [/Amazon/i, 'box', 1], [/Microsoft|パソコン/i, 'pc', 5], [/更新/, 'key', 2], [/旅/, 'plane', 5], [/誕生|プレゼント/, 'gift', 8],
+  [/美容|髪/, 'cut', 8], [/日用品|買い物/, 'bag', 4], [/交際/, 'baby', 1], [/食/, 'food', 1],
+]
+export function guessIcon(name: string): { icon: string; color: number } {
+  const g = GUESS.find(x => x[0].test(name))
+  return g ? { icon: g[1], color: g[2] } : { icon: 'star', color: 10 }
+}
+const look = (name: string, icon?: string | null, color?: number | null) => {
+  const g = guessIcon(name)
+  return { icon: icon ?? g.icon, color: color ?? g.color }
+}
+
+// ---------- 特別費のくりかえし：まだDBに無い先の年の分を出す ----------
+// 同じ名前の次の行がある年からは、その行に引き継ぐ。
+export interface BigOccurrence { big: BigPayment; virtualYear: number | null }
+export function occurrences(bigs: BigPayment[], untilYear: number): BigOccurrence[] {
+  const out: BigOccurrence[] = []
+  for (const b of bigs) {
+    out.push({ big: b, virtualYear: null })
+    const step = b.repeat === 'yearly' ? 1 : b.repeat === 'every2y' ? 2 : 0
+    if (!step) continue
+    const next = Math.min(Infinity, ...bigs.filter(x => x.name === b.name && x.year > b.year).map(x => x.year))
+    for (let y = b.year + step; y <= untilYear && y < next; y += step) {
+      out.push({ big: { ...b, year: y, actual_amount: null, saved_opening: 0 }, virtualYear: y })
+    }
+  }
+  return out
+}
+
+// ---------- その月の項目 ----------
+const md = (iso: string) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`
+function groupOf(r: PlanRule, div: Record<string, string>): Group {
+  if (r.item_group) return r.item_group
+  return (r.category_id && div[r.category_id] === 'variable') || r.card_source || /おこづかい|カード/.test(r.name) ? 'variable' : 'fixed'
+}
+function sourceOf(inp: PlanInput, key: string, kind: 'payment' | 'big', id: string): Source | null {
+  const l = inp.lines.find(l => l.period_month === key && (kind === 'payment' ? l.payment_id === id : l.kind === 'big' && l.special_id === id))
+  if (l?.source === 'none') return null
+  return l?.source ?? (kind === 'payment' ? 'salary' : null)
+}
+
+export function homeItems(inp: HomeInput, key: string): HomeItem[] {
+  const { startDay, today } = inp
+  const items: HomeItem[] = []
+  for (const r of inp.rules) {
+    if (r.direction !== 'out' || !ruleInMonth(r, key, startDay)) continue
+    const line = inp.lines.find(l => l.period_month === key && l.kind === 'payment' && l.payment_id === r.id)
+    const card = cardActual(r, key, inp)
+    const date = r.due_day ? dueDateIn(key, r.due_day, startDay, 'out').date : r.due_date ?? null
+    const day = r.due_day ?? (r.due_date ? Number(r.due_date.slice(8, 10)) : 99)
+    items.push({
+      id: `p:${r.id}`, kind: 'payment', refId: r.id, virtualYear: null, group: groupOf(r, inp.divisions), name: r.name,
+      amount: line?.actual ?? card ?? line?.planned ?? r.amount,
+      approx: r.card_source != null && line?.actual == null && card == null,
+      saved: 0, date, dateLabel: date ? md(date) : `${parseKey(key).m}月中`,
+      paid: date != null && date < today, accountId: r.account_id, payMethod: r.pay_method ?? '',
+      source: sourceOf(inp, key, 'payment', r.id), ...look(r.name, r.icon, r.icon_color), repeat: null,
+      order: (r.sort_order ?? 0) * 100 + (day >= startDay ? day - startDay : day + 31 - startDay),
+    })
+  }
+  const end = periodRange(key, startDay).end
+  for (const { big: b, virtualYear } of occurrences(inp.bigs, parseKey(key).y + 1)) {
+    if (bigPayKey(b, startDay) !== key) continue
+    const date = b.due_day ? bigDate(b) : null
+    items.push({
+      id: virtualYear ? `v:${b.id}:${virtualYear}` : `b:${b.id}`, kind: 'big', refId: b.id, virtualYear, group: 'special', name: b.name,
+      amount: b.actual_amount ?? b.budget_amount, approx: false, saved: Math.min(b.saved_opening ?? 0, b.actual_amount ?? b.budget_amount),
+      date, dateLabel: date ? md(date) : `${b.planned_month}月中`, paid: b.actual_amount != null || (date ? date < today : end < today),
+      accountId: b.account_id, payMethod: b.pay_method ?? '', source: virtualYear ? null : sourceOf(inp, key, 'big', b.id),
+      ...look(b.name, b.icon, b.icon_color), repeat: b.repeat ?? 'once', order: 0,
+    })
+  }
+  const gi = (g: Group) => GROUPS.findIndex(x => x.id === g)
+  return items.sort((a, b) => gi(a.group) - gi(b.group)
+    || (a.group === 'special' ? cmp(bigSort(a, key), bigSort(b, key)) : a.order - b.order) || cmp(a.name, b.name))
+}
+const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+const bigSort = (i: HomeItem, key: string) => i.date ?? periodRange(key, 1).start
+export const sumOf = (l: { amount: number }[]) => l.reduce((s, i) => s + i.amount, 0)
+export const needOf = (i: HomeItem) => Math.max(0, i.amount - i.saved)
+
+// ---------- 枠（給料・貯金・賞与・臨時収入） ----------
+export interface Pot {
+  source: Source
+  total: number | null           // 入る額（null＝まだ分からない・入れていない）
+  estimated: boolean             // 明細も手入力も無く、前の額から出した見込み
+  left: number | null
+  potMonth: string               // 額を手で入れるときの月（賞与は支給月）
+  items: { key: string; item: HomeItem }[]
+}
+function median(v: number[]): number {
+  const s = [...v].sort((a, b) => a - b), m = s.length >> 1
+  return s.length % 2 ? s[m] : Math.round((s[m - 1] + s[m]) / 2)
+}
+// その月を支える賞与の支給月（3月か9月のうち、その月以前で一番近いもの）
+export function bonusMonth(key: string): string {
+  let k = key
+  while (!BONUS_MONTHS.includes(parseKey(k).m)) k = shiftKey(k, -1)
+  return k
+}
+// 給料：明細があれば手取り。まだの人の分は、直近6回の手取りの真ん中（歩合で大きい月に引っぱられないため）
+export function salaryOf(inp: HomeInput, key: string): { total: number | null; estimated: boolean } {
+  const acts = inp.incomeActuals.filter(a => /給料/.test(a.name))
+  let total: number | null = null, estimated = false
+  for (const name of new Set(acts.map(a => a.name))) {
+    const mine = acts.filter(a => a.name === name)
+    const now = mine.filter(a => a.period_month === key)
+    if (now.length) { total = (total ?? 0) + sumOf(now); continue }
+    const before = mine.filter(a => keyDiff(a.period_month, key) > 0).sort((a, b) => keyDiff(a.period_month, b.period_month)).slice(0, 6)
+    if (before.length) { total = (total ?? 0) + median(before.map(a => a.amount)); estimated = true }
+  }
+  return { total, estimated }
+}
+export function potsOf(inp: HomeInput, key: string): Record<Source, Pot> {
+  const manual = (k: string, s: PotAmount['source']) => inp.pots.find(p => p.period_month === k && p.source === s)?.amount
+  const pick = (keys: string[], s: Source) => keys.flatMap(k => homeItems(inp, k).filter(i => i.source === s).map(item => ({ key: k, item })))
+  const make = (source: Source, total: number | null, estimated: boolean, potMonth: string, items: Pot['items']): Pot =>
+    ({ source, total, estimated, potMonth, items, left: total == null ? null : total - items.reduce((s, x) => s + needOf(x.item), 0) })
+
+  const sm = manual(key, 'salary'), sal = salaryOf(inp, key)
+  const bk = bonusMonth(key)
+  const bonusActs = inp.incomeActuals.filter(a => /ボーナス|賞与/.test(a.name))
+  const bNow = bonusActs.filter(a => a.period_month === bk)
+  const bPrev = bonusActs.filter(a => keyDiff(a.period_month, bk) > 0).sort((a, b) => keyDiff(a.period_month, b.period_month))[0]
+  const bm = manual(bk, 'bonus') ?? (bNow.length ? sumOf(bNow) : undefined)
+  // 貯金：残高を入れた日より後に払うもの（1年と少し先まで）を引く。見ている月では変わらない
+  const cur = periodOfDate(inp.today, inp.startDay)
+  const from = inp.savings?.date ? periodOfDate(inp.savings.date, inp.startDay) : cur
+  const savItems = pick(range(from, shiftKey(cur, 13)), 'savings').filter(x => !inp.savings?.date || !x.item.date || x.item.date > inp.savings.date)
+  return {
+    salary: make('salary', sm ?? sal.total, sm == null && sal.estimated, key, pick([key], 'salary')),
+    savings: make('savings', inp.savings?.balance ?? null, false, key, savItems),
+    bonus: make('bonus', bm ?? bPrev?.amount ?? null, bm == null && bPrev != null, bk, pick(range(bk, shiftKey(bk, 5)), 'bonus')),
+    extra: make('extra', manual(key, 'extra') ?? null, false, key, pick([key], 'extra')),
+  }
+}
+function range(a: string, b: string): string[] {
+  const out: string[] = []
+  for (let k = a; keyDiff(k, b) >= 0; k = shiftKey(k, 1)) out.push(k)
+  return out
+}
+
+// ---------- 円グラフ（位置と大きさはいつも同じ。左右に最大6個ずつ） ----------
+export const RING = { w: 343, h: 316, cx: 171.5, cy: 152, r: 82, sw: 25, rows: 6, rowH: 52 }
+export interface RingSeg {
+  id: string; name: string; amount: number; icon: string; bg: string; stroke: string
+  right: boolean; top: number; path: string; line: string
+}
+const pt = (deg: number, r: number) => [RING.cx + r * Math.cos((deg - 90) * Math.PI / 180), RING.cy + r * Math.sin((deg - 90) * Math.PI / 180)].map(n => Math.round(n * 100) / 100)
+export function arcPath(from: number, sweep: number): string {
+  const gap = Math.min(2, sweep * 0.35), s = Math.min(sweep - gap, 359.9)
+  const [x1, y1] = pt(from + gap / 2, RING.r), [x2, y2] = pt(from + gap / 2 + s, RING.r)
+  return `M${x1} ${y1}A${RING.r} ${RING.r} 0 ${s > 180 ? 1 : 0} 1 ${x2} ${y2}`
+}
+export function ringOf(items: HomeItem[]): RingSeg[] {
+  type Part = { id: string; name: string; amount: number; icon: string; bg: string }
+  const fold = (l: HomeItem[], side: string): Part[] => {
+    const p = l.filter(i => i.amount > 0)
+    const small = p.length > RING.rows ? [...p].sort((a, b) => a.amount - b.amount).slice(0, p.length - RING.rows + 1) : []
+    const keep: Part[] = p.filter(i => !small.includes(i)).map(i => ({ id: i.id, name: i.name, amount: i.amount, icon: i.icon, bg: COLORS[i.color] ?? GRAY }))
+    return small.length ? [...keep, { id: `rest-${side}`, name: `ほか${small.length}件`, amount: sumOf(small), icon: 'more', bg: GRAY }] : keep
+  }
+  const A = fold(items.filter(i => i.group === 'fixed'), 'r'), B = fold(items.filter(i => i.group !== 'fixed'), 'l')
+  const total = sumOf([...A, ...B])
+  if (!total) return []
+  let at = 90 - sumOf(A) / total * 180
+  const out: RingSeg[] = []
+  const put = (l: Part[], right: boolean) => l.forEach((g, i) => {
+    const sweep = g.amount / total * 360, row = right ? i : l.length - 1 - i
+    const y = RING.h / 2 + (row - (l.length - 1) / 2) * RING.rowH - 7
+    const [ex, ey] = pt(at + sweep / 2, RING.r + RING.sw / 2 + 3)
+    out.push({ ...g, stroke: g.bg, right, top: y - 15, path: arcPath(at, sweep), line: `M${ex} ${ey}L${right ? 288 : 55} ${y}` })
+    at += sweep
+  })
+  put(A, true); put([...B].reverse(), false)
+  return out
+}
+// 口座ごと：口座でまとめる（口座の並び順。決まっていないものは最後）
+export interface AccountSlice { id: string; name: string; color: string; amount: number; items: HomeItem[]; path: string }
+export function byAccount(items: HomeItem[], accounts: (AccountLite & { color?: string | null })[]): AccountSlice[] {
+  const total = sumOf(items)
+  let at = 0
+  return [...accounts, { id: '', name: '口座が決まっていない', color: GRAY }]
+    .map(a => ({ id: a.id, name: a.name, color: a.color || GRAY, items: items.filter(i => (accounts.some(x => x.id === i.accountId) ? i.accountId : '') === a.id) }))
+    .filter(a => a.items.length)
+    .map(a => {
+      const amount = sumOf(a.items), sweep = total ? amount / total * 360 : 0, path = sweep ? arcPath(at, sweep) : ''
+      at += sweep
+      return { ...a, amount, path }
+    })
+}
+
+// ---------- 1行の入力（「車検 12万 9月」「ジム 8000円 27日」）を読む ----------
+export interface Quick { name: string; amount: number; year: number | null; month: number | null; day: number | null }
+export function parseQuick(text: string, today: string): Quick {
+  let t = text.normalize('NFKC').replace(/毎月/g, ' ')
+  const ty = Number(today.slice(0, 4)), tm = Number(today.slice(5, 7)), td = Number(today.slice(8, 10))
+  let year: number | null = null, month: number | null = null, day: number | null = null
+  const cut = (m: RegExpMatchArray) => { t = t.replace(m[0], ' ') }
+  let m = t.match(/(?:(20\d{2})年)?(\d{1,2})月(?:(\d{1,2})日)?/) ?? t.match(/()(\d{1,2})\/(\d{1,2})/)
+  if (m) { year = m[1] ? Number(m[1]) : null; month = Number(m[2]); day = m[3] ? Number(m[3]) : null; cut(m) }
+  else if ((m = t.match(/再来月|来月|今月/))) {
+    const k = parseKey(shiftKey(monthKey(ty, tm), m[0] === '再来月' ? 2 : m[0] === '来月' ? 1 : 0)); year = k.y; month = k.m; cut(m)
+    const d = t.match(/(\d{1,2})日/); if (d) { day = Number(d[1]); cut(d) }
+  } else if ((m = t.match(/(\d{1,2})日/))) { day = Number(m[1]); cut(m) }
+  if (month != null && (month < 1 || month > 12)) month = year = null
+  if (day != null && (day < 1 || day > 31)) day = null
+  if (month != null && year == null) year = month < tm || (month === tm && day != null && day < td) ? ty + 1 : ty
+  const nums = [...t.matchAll(/([\d,]+(?:\.\d+)?)\s*(万|千)?\s*(円)?/g)].filter(x => /\d/.test(x[1]))
+  const n = nums.filter(x => x[2] || x[3]).pop() ?? nums.pop()
+  let amount = 0
+  if (n) { amount = Math.round(Number(n[1].replace(/,/g, '')) * (n[2] === '万' ? 10000 : n[2] === '千' ? 1000 : 1)) || 0; t = t.replace(n[0], ' ') }
+  return { name: t.replace(/(^|\s)[にでは、]+(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim(), amount, year, month, day }
+}

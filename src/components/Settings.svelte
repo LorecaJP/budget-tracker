@@ -189,7 +189,7 @@
   <h1 class="lg-title">設定</h1>
   <div class="card">
     <label class="check"><input type="checkbox" checked={newUi} onchange={(e) => toggleNewUi((e.currentTarget as HTMLInputElement).checked)} /> 新しい画面を試す（作り替え中）</label>
-    <p class="hint">オンにすると、ホームが新しい「今月」（給料を項目ごとに割り当てる画面）になります。この端末だけの設定で、オフにすればいつでも今の画面に戻ります。</p>
+    <p class="hint">オンにすると、ホームが新しい画面（その月の支払いと、何で払うか）になります。この端末だけの設定で、オフにすればいつでも今の画面に戻ります。</p>
   </div>
 
   <div class="card">

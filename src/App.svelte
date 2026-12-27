@@ -5,7 +5,7 @@
   import { setMonthStartDay } from './lib/month'
   import Auth from './components/Auth.svelte'
   import Home from './components/Home.svelte'
-  import PlanMonth from './components/plan/PlanMonth.svelte'
+  import HomeMonth from './components/plan/HomeMonth.svelte'
   import PlanBig from './components/plan/PlanBig.svelte'
   import Transactions from './components/Transactions.svelte'
   import Reports from './components/Reports.svelte'
@@ -17,7 +17,7 @@
   type Tab = 'home' | 'tx' | 'reports' | 'prepare' | 'fuyou' | 'settings'
   let tab = $state<Tab>('home')
   let showAdd = $state(false)
-  // 作り替え§12 ②：設定で「新しい画面を試す」をオンにすると、ホームが新しい「今月」になる（localStorage・端末ごと）
+  // 作り替え§12 ②：設定で「新しい画面を試す」をオンにすると、ホームが新しいホーム（HomeMonth）になる（localStorage・端末ごと）
   const newUi = (() => { try { return localStorage.getItem('yutori_new_ui') === '1' } catch { return false } })()
   let key = $state(0)
   let booted = $state(false)
@@ -54,7 +54,8 @@
   // 表示タブを人別に出し分け（えみ＝扶養トップ＋楽天など複雑なタブを隠したシンプル表示）。
   const TABS_FULL: Tab[] = ['home', 'tx', 'reports', 'prepare', 'fuyou', 'settings']
   const TABS_EMI: Tab[] = ['fuyou', 'home', 'tx', 'settings']
-  const tabIds = $derived(membership?.person === 'えみ' ? TABS_EMI : TABS_FULL)
+  // 新しい画面では、えみは扶養と設定だけ（収入・カードは見せない）
+  const tabIds = $derived(membership?.person === 'えみ' ? (newUi ? (['fuyou', 'settings'] as Tab[]) : TABS_EMI) : TABS_FULL)
 </script>
 
 {#snippet tabIcon(id: Tab)}
@@ -84,7 +85,7 @@
         <p class="boot">読み込み中…</p>
       {:else}
         {#key key}
-          {#if tab === 'home'}{#if newUi}<PlanMonth />{:else}<Home />{/if}
+          {#if tab === 'home'}{#if newUi}<HomeMonth />{:else}<Home />{/if}
           {:else if tab === 'tx'}<Transactions />
           {:else if tab === 'reports'}<Reports />
           {:else if tab === 'prepare'}{#if newUi}<PlanBig />{:else}<Prepare />{/if}
@@ -104,7 +105,7 @@
       {#each tabIds as id}
         <button class="tab {tab === id ? 'active' : ''}" onclick={() => tab = id}>
           {@render tabIcon(id)}
-          <span class="tab-label">{newUi && id === 'prepare' ? '大きな支払い' : TAB_LABELS[id]}</span>
+          <span class="tab-label">{newUi && id === 'prepare' ? '特別費' : TAB_LABELS[id]}</span>
         </button>
       {/each}
     </nav>

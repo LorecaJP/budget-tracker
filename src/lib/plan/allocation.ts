@@ -24,6 +24,13 @@ export interface PlanRule {
   category_id: string | null
   active?: boolean
   sort_order?: number
+  // 新しいホーム（home.sql）。列が無ければ undefined
+  item_group?: 'fixed' | 'variable' | null   // 固定費 / 変動費（空＝カテゴリの区分から）
+  icon?: string | null
+  icon_color?: number | null
+  pay_method?: string | null
+  start_month?: string | null    // この月から出す（'YYYY-MM'。空＝ずっと前から）
+  end_month?: string | null      // この月から先は出さない（空＝ずっと）
   card_source?: 'rakuten' | null // 'rakuten'＝楽天カードの請求の合計を「実際の額」にする（作り替え④）
 }
 
@@ -40,6 +47,9 @@ export interface BigPayment {
   saved_opening: number          // 新しい仕組みの前に貯まっていた額
   account_id: string | null
   repeat?: Repeat                // くりかえし（once / yearly / every2y）
+  icon?: string | null
+  icon_color?: number | null
+  pay_method?: string | null
   created_at?: string            // 積立を始める月の目安（無ければ払う月の12か月前から）
 }
 
@@ -52,6 +62,7 @@ export interface PlanLine {
   planned: number | null
   actual: number | null
   allocated: number | null
+  source?: 'salary' | 'savings' | 'bonus' | 'extra' | 'none' | null   // 何で払うか（home.sql。空＝毎月の項目は給料、特別費は未定）
   memo?: string
 }
 
@@ -246,10 +257,19 @@ function statusOf(need: number, allocated: number | null, actual: number | null,
 }
 
 // 決まりがその月に出るか（単発は入る月だけ・止めたものは出さない）
-function ruleInMonth(r: PlanRule, key: string, startDay: number): boolean {
+export function ruleInMonth(r: PlanRule, key: string, startDay: number): boolean {
   if (r.active === false) return false
+  if (r.start_month && keyDiff(r.start_month, key) < 0) return false
+  if (r.end_month && keyDiff(r.end_month, key) >= 0) return false
   if (r.due_date) return periodOfDate(r.due_date, startDay) === key
   return true
+}
+
+// カードの印がある項目の、その月に引き落とされる請求の合計（明細が無ければ undefined）
+export function cardActual(r: PlanRule, key: string, inp: Pick<PlanInput, 'startDay' | 'cardTotals'>): number | undefined {
+  if (r.card_source !== 'rakuten') return undefined
+  const stmtKey = r.due_day != null && r.due_day >= inp.startDay ? key : shiftKey(key, 1)
+  return inp.cardTotals?.find(c => c.month === stmtKey)?.amount
 }
 
 // 大きな支払い：各月の積立の必要額と、月の頭の積立済みを、作った月から順に出す
@@ -326,8 +346,7 @@ export function computeMonths(inp: PlanInput, from: string, to: string, carryFro
         const d = r.due_day ? dueDateIn(key, r.due_day, startDay, 'out') : r.due_date ? { date: r.due_date, moved: false } : null
         const planned = line?.planned ?? r.amount
         // 実際の額：手で入れた額があればそれ。無ければ、カードの印がある項目は引き落とされる月の請求の合計
-        const stmtKey = r.due_day != null && r.due_day >= startDay ? key : shiftKey(key, 1)
-        const card = r.card_source === 'rakuten' ? inp.cardTotals?.find(c => c.month === stmtKey)?.amount : undefined
+        const card = cardActual(r, key, inp)
         const actual = line?.actual ?? card ?? null
         const actualFrom: PaymentRow['actualFrom'] = line?.actual != null ? 'manual' : card != null ? 'card' : null
         const need = actual ?? planned
