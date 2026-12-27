@@ -30,6 +30,11 @@ describe('カードのCSV', () => {
     const c = parseCardCsv(J + row('1', 530) + row('2', 1060))!
     expect(c.total).toBe(13277); expect(c.later).toEqual([{ month: '2026-05', amount: 1590, count: 2 }])
   })
+  it('JCB：支払いの額が空の買い物は、先に払った分として入れる。取り消しは入れない', () => {
+    const row = (amount: string, sign: string) => `"****","≪国内≫"," 2025/12/01","店","${amount}","１回","","${sign}","","国内","","*"\r\n`
+    const c = parseCardCsv(J + row('2,000', '') + row('-500', '取消'))!
+    expect(c).toMatchObject({ total: 15277, prepaid: 2000, stated: 13277 }); expect(c.later).toBeUndefined()
+  })
   it('Shift_JIS も読む。ほかのCSVは読まない', () => {
     expect(decodeCsv(new Uint8Array([0x83, 0x4a, 0x81, 0x5b, 0x83, 0x68]).buffer)).toBe('カード'); expect(parseCardCsv('a,b\n1,2')).toBeNull(); expect(csvRows('"a,""b",c')).toEqual([['a,"b', 'c']])
   })
