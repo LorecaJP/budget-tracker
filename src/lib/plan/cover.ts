@@ -65,39 +65,24 @@ export function totalsOf(c: Cover, off: Set<string>, on: Set<string>) {
   return { money, pay: sumOf(pays), left: money - sumOf(pays), least: pays.some(i => i.least), entered: c.accounts.some(a => a.balance != null) }
 }
 
-// ---------- 2本の柱（お金と支払いを、同じ高さでくらべる） ----------
-export interface Block { id: string; name: string; amount: number; color: string }
-export interface Seg extends Block { h: number; gap: boolean }   // gap＝あまる（支払いの柱）か足りない（お金の柱）の分
-export const PILLAR = { h: 330, space: 2, min: 25, max: 6 }
-const GRAY = '#5F6670'
-export function pillars(money: Block[], pays: Block[]): { money: Seg[]; pays: Seg[] } {
-  const fold = (l: Block[]) => {
-    const p = l.filter(b => b.amount > 0).sort((a, b) => b.amount - a.amount)
-    if (p.length <= PILLAR.max) return p
-    const rest = p.slice(PILLAR.max - 1)
-    return [...p.slice(0, PILLAR.max - 1), { id: 'more', name: `ほか${rest.length}件`, amount: sumOf(rest), color: GRAY }]
-  }
-  const m = fold(money), p = fold(pays), diff = sumOf(m) - sumOf(p)
-  // 小さいものは文字が読める高さにし、残りの高さを金額の割合で分ける
-  const build = (l: Block[], extra: number, name: string): Seg[] => {
-    const all: Seg[] = [...(extra > 0 ? [{ id: 'gap', name, amount: extra, color: '', h: 0, gap: true }] : []), ...l.map(b => ({ ...b, h: 0, gap: false }))]
-    let room = PILLAR.h - PILLAR.space * Math.max(0, all.length - 1), rest = [...all]
-    for (;;) {
-      const sum = sumOf(rest), small = rest.filter(s => s.amount / sum * room < PILLAR.min)
-      if (!small.length || small.length === rest.length) { for (const s of rest) s.h = Math.round(s.amount / sum * room * 10) / 10; return all }
-      for (const s of small) { s.h = PILLAR.min; room -= PILLAR.min }
-      rest = rest.filter(s => !small.includes(s))
-    }
-  }
-  return { money: build(m, -diff, '足りない'), pays: build(p, diff, 'あまる') }
+// ---------- 日にち順に、残りを見る ----------
+export interface Step {
+  id: string; kind: 'off' | 'on'          // 押した時に、どちらの印を変えるか
+  when: string; name: string; amount: number   // ＋は入る、−は払う
+  approx: boolean; least: boolean; icon: string; color: string
+  counted: boolean; after: number         // after＝その後の残り。数えていない行は、前の行と同じ
 }
-// 支払いの柱の中身：カードはカードごとにまとめる
-export function payBlocks(items: HomeItem[]): Block[] {
-  const out = new Map<string, Block>()
-  for (const i of items) {
-    const id = i.card ?? (isBig(i) ? rowId(i) : 'monthly'), b = out.get(id)
-    if (b) b.amount += i.amount
-    else out.set(id, { id, name: id === 'monthly' ? '毎月の支払い' : i.name, amount: i.amount, color: id === 'monthly' ? GRAY : COLORS[i.color] ?? GRAY })
-  }
-  return [...out.values()]
+// 決まっていない支払い（0円）は出さない。同じ日は、入るものを先にする
+export function stepsOf(c: Cover, off: Set<string>, on: Set<string>): { now: number; steps: Step[]; max: number } {
+  const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`
+  const base = { approx: false, least: false, counted: true, after: 0 }
+  const rows: (Step & { at: string })[] = [
+    ...c.incomes.map(i => ({ ...base, id: i.id, kind: 'off' as const, at: i.date, when: md(i.date), name: i.name, amount: i.amount, approx: i.approx, icon: 'wallet', color: COLORS[/えみ/.test(i.name) ? 8 : 3], counted: !off.has(i.id) })),
+    ...c.later.filter(l => on.has(l.id)).map(l => ({ ...base, id: l.id, kind: 'on' as const, at: `${l.key}-25`, when: md(`${l.key}-25`), name: `${Number(l.key.slice(5))}月の給料残り`, amount: l.left, approx: true, icon: 'wallet', color: COLORS[3] })),
+    ...[...c.big, ...c.monthly].filter(i => i.amount > 0).map(i => ({ ...base, id: rowId(i), kind: 'off' as const, at: i.date ?? `${shiftKey(i.key, 1)}-01`, when: i.dateLabel, name: i.name, amount: -i.amount, approx: i.approx && !i.least, least: i.least, icon: i.icon, color: COLORS[i.color], counted: !off.has(rowId(i)) })),
+  ].sort((a, b) => (a.at === b.at ? b.amount - a.amount : a.at < b.at ? -1 : 1))
+  const now = c.accounts.reduce((s, a) => s + (a.balance ?? 0), 0)
+  let left = now
+  const steps = rows.map(({ at: _, ...r }) => ({ ...r, after: left += r.counted ? r.amount : 0 }))
+  return { now, steps, max: Math.max(now, ...steps.map(s => s.after), 1) }
 }

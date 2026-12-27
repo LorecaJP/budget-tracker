@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { coverOf, moveGuess, payBlocks, PILLAR, pillars, rowId, totalsOf } from './cover'
+import { coverOf, moveGuess, rowId, stepsOf, totalsOf } from './cover'
 import type { HomeInput } from './home'
 
 const rule = (id: string, name: string, amount: number, due_day: number, account_id = 'y', x = {}) => ({ id, name, direction: 'out' as const, amount, due_day, account_id, category_id: null, ...x })
@@ -55,23 +55,16 @@ describe('手元のお金と支払い', () => {
   })
 })
 
-describe('2本の柱', () => {
-  const b = (id: string, amount: number) => ({ id, name: id, amount, color: '#000' })
-  const high = (l: { h: number }[]) => Math.round(l.reduce((s, x) => s + x.h, 0) + PILLAR.space * (l.length - 1))
-  it('2本は同じ高さ。差は、足りない方の柱に出す', () => {
-    const p = pillars([b('a', 300), b('b', 200)], [b('c', 400)])
-    expect(p.pays.map(s => [s.name, s.amount])).toEqual([['あまる', 100], ['c', 400]]); expect(p.money.every(s => !s.gap)).toBe(true)
-    expect([high(p.money), high(p.pays)]).toEqual([PILLAR.h, PILLAR.h])
-    expect(pillars([b('a', 100)], [b('c', 400)]).money[0]).toMatchObject({ name: '足りない', amount: 300, gap: true })
+describe('日にち順の残り', () => {
+  const c = coverOf(inp(), accounts, '2027-02'), none = new Set<string>()
+  it('日にち順に足し引きする。0円は出さない。最後の残りは、全体の計算と同じ', () => {
+    const r = stepsOf(c, none, none)
+    expect(r.now).toBe(210000)
+    expect(r.steps.map(s => [s.when, s.name, s.amount, s.after])).toEqual([['12/31', 'えみ給料', 90000, 300000], ['1/5', 'おこづかい', -30000, 270000], ['1/12', 'JCBカード', -120000, 150000], ['2/9', '車検', -100000, 50000], ['3/10', 'JCBカード', -150000, -100000]])
+    expect(r.steps.at(-1)!.after).toBe(totalsOf(c, none, none).left); expect(r.max).toBe(300000)
   })
-  it('小さい額も読める高さ。7件からは大きい5件とほか。0円は出さない', () => {
-    const p = pillars([b('a', 1000000), b('z', 1), b('0', 0)], Array.from({ length: 9 }, (_, n) => b(`p${n}`, 1000 * (n + 1))))
-    expect(p.money.map(s => s.h)).toEqual([PILLAR.h - PILLAR.space - PILLAR.min, PILLAR.min])
-    expect(p.pays.filter(s => !s.gap).map(s => s.name)).toEqual(['p8', 'p7', 'p6', 'p5', 'p4', 'ほか4件']); expect(high(p.pays)).toBe(PILLAR.h)
-    expect(pillars([], [])).toEqual({ money: [], pays: [] })
-  })
-  it('カードはまとめる', () => {
-    const c = coverOf(inp(), accounts, '2027-02')
-    expect(payBlocks([...c.big, ...c.monthly]).map(x => [x.name, x.amount])).toEqual([['JCBカード', 270000], ['車検', 100000], ['毎月の支払い', 30000]])
+  it('外した行は残るが、残りは変わらない。先の月の給料の残りは、選んだ時だけ', () => {
+    const car = rowId(c.big.find(i => i.name === '車検')!), r = stepsOf(c, new Set([car]), new Set(['later|2027-01']))
+    expect(r.steps.map(s => [s.name, s.counted, s.after]).slice(3)).toEqual([['1月の給料残り', true, 385000], ['車検', false, 385000], ['JCBカード', true, 235000]])
   })
 })
