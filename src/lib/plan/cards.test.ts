@@ -23,6 +23,8 @@ describe('カード', () => {
     expect(billed(d, 'jcb', '2027-01')).toBe(168000)
     expect(billed(d, 'jcb', '2027-02')).toBeNull()
     expect(average(d, 'rakuten', '2027-01')).toBe(50000)
+    // 明細の中の分割・リボは除く（先の月には別に足すため）
+    expect(average({ ...d, totals: [{ card: 'jcb', month: '2026-12', amount: 100000, split: 30000 }], months: [] }, 'jcb', '2027-01')).toBe(70000)
   })
   it('見込み＝使った額＋残りの日数ぶんの平均', () => {
     expect(usedForecast(d, 'rakuten', '2027-01', 50000)).toBe(56000)   // 30000 + 50000×16/31

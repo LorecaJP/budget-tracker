@@ -13,7 +13,7 @@ export const CARDS: Record<CardId, { name: string; short: string; color: number;
 export interface CardMonth { card: CardId; month: string; used: number | null; used_date: string | null; billed: number | null }
 export interface Installment { id: string; card: CardId; name: string; total: number; monthly: number; fee: number; first_month: string }
 export interface CardData {
-  totals: { card: CardId; month: string; amount: number }[]   // 読み込んだ明細の合計
+  totals: { card: CardId; month: string; amount: number; split?: number }[]   // 読み込んだ明細の合計。split＝そのうち分割・リボ
   months: CardMonth[]
   installments: Installment[]
 }
@@ -59,7 +59,7 @@ export function billed(d: CardData, card: CardId, month: string): number | null 
 // 直近3回の請求の平均（分割・リボの分は別に足すので除く）
 export function average(d: CardData, card: CardId, month: string): number | null {
   const ms = [...new Set([...d.totals, ...d.months.filter(m => m.billed != null)].filter(t => t.card === card && t.month < month).map(t => t.month))].sort().reverse().slice(0, 3)
-  return ms.length ? Math.round(ms.reduce((s, m) => s + billed(d, card, m)! - extraIn(d, card, m), 0) / ms.length) : null
+  return ms.length ? Math.round(ms.reduce((s, m) => s + billed(d, card, m)! - (d.totals.find(t => t.card === card && t.month === m)?.split ?? extraIn(d, card, m)), 0) / ms.length) : null
 }
 // まだ請求が決まっていない月の見込み：今日までに使った額 ＋ 残りの日数ぶんの平均 ＋ 分割・リボ
 export function usedForecast(d: CardData, card: CardId, month: string, usual: number | null): number | null {

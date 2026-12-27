@@ -519,9 +519,13 @@ export async function loadPlanInput(startDay: number, today: string): Promise<Pl
   const accounts = ((accountsRes.data ?? []) as Account[]).map(a => ({ id: a.id, name: a.name, role: a.role ?? 'normal' }))
   // カードの請求月ごとの合計（表が無くても空）
   const totals = (card: CardId) => {
-    const m = new Map<string, number>()
-    for (const r of cardRes.data) if ((r.card ?? 'rakuten') === card) m.set(r.statement_month, (m.get(r.statement_month) ?? 0) + r.amount)
-    return [...m].map(([month, amount]) => ({ month, amount }))
+    const m = new Map<string, { month: string; amount: number; split: number }>()
+    for (const r of cardRes.data) if ((r.card ?? 'rakuten') === card) {
+      const t = m.get(r.statement_month) ?? { month: r.statement_month, amount: 0, split: 0 }
+      t.amount += r.amount; if (r.category === '分割・リボ') t.split += r.amount
+      m.set(r.statement_month, t)
+    }
+    return [...m.values()]
   }
   const cardTotals = totals('rakuten'), jcbTotals = totals('jcb')
   return { startDay, today, rules, bigs, lines, funds, incomeActuals, accounts, cardTotals, jcbTotals }
