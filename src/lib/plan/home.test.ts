@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { netIncomes, type BigPayment, type PlanLine, type PlanRule } from './allocation'
-import { byAccount, homeItems, nextBonusMonth, occurrences, parseQuick, potsOf, ringOf, RING, salaryOf, sourcesIn, withTaxItems, type HomeInput } from './home'
+import { bigsOn, byAccount, homeItems, nextBonusMonth, occurrences, parseQuick, potsOf, ringOf, RING, salaryOf, sourcesIn, specialItems, withTaxItems, type HomeInput } from './home'
 
 const rule = (id: string, o: Partial<PlanRule> = {}): PlanRule => ({ id, name: id, direction: 'out', amount: 1000, due_day: 27, account_id: null, category_id: null, ...o })
 const big = (id: string, o: Partial<BigPayment> = {}): BigPayment => ({ id, name: id, year: 2027, planned_month: 5, due_day: null, budget_amount: 10000, actual_amount: null, is_reserved: true, monthly_amount: null, saved_opening: 0, account_id: null, repeat: 'once', ...o })
@@ -137,5 +137,30 @@ describe('カードと税金のつなぎ', () => {
     const acts = netIncomes([{ date: '2026-12-25', type: 'income', amount: 340000, category_id: 'a', person: 'ゆうき', source: 'ocr' }, { date: '2026-12-25', type: 'income', amount: 200000, category_id: null, person: 'ゆうき', source: 'ocr' }, { date: '2026-12-25', type: 'expense', amount: 80000, category_id: 't', person: 'ゆうき', source: 'ocr' }], 25, c => (c ? 'ゆうき給料' : 'その他の収入'))
     const p = potsOf(inp({ incomeActuals: acts, links: { refunds: [{ month: '2026-12', amount: 9 }], items: [], residentNow: null, residentSteps: [] } }), '2026-12')
     expect(p.salary.total).toBe(260000); expect(p.extra).toMatchObject({ total: 200000, estimated: false })
+  })
+})
+
+describe('カードで払う特別費', () => {
+  const cards = [rule('r', { name: '楽天カード', amount: 0, due_day: 27 }), rule('j', { name: 'JCBカード', amount: 0, due_day: 10 })]
+  const one = (pay_method: string | null, m: number, d: number, o: Partial<HomeInput> = {}, b: Partial<BigPayment> = {}) => input({ rules: cards, bigs: [big('a', { name: 'Amazon', planned_month: m, due_day: d, budget_amount: 5900, pay_method, ...b })], cards: { totals: [], months: [], installments: [] }, ...o })
+  const amounts = (i: HomeInput, k: string) => homeItems(i, k).map(x => [x.name, x.amount])
+  it('特別費からは外れ、引き落とされる月のカードの額に1回だけ入る。特別費のページには出る', () => {
+    const i = one('楽天カード', 6, 6)
+    expect(amounts(i, '2027-05')).toEqual([['楽天カード', 0], ['JCBカード', 0]]); expect(amounts(i, '2027-07')).toEqual([['楽天カード', 5900], ['JCBカード', 0]])
+    expect(specialItems(i, '2027-05')[0]).toMatchObject({ amount: 5900, date: '2027-06-06', via: { card: 'rakuten', date: '2027-07-27' } })
+  })
+  it('JCBは15日締め・翌月10日払い', () => {
+    expect(bigsOn(one('JCBカード', 6, 15), 'jcb', '2027-07').length).toBe(1); expect(bigsOn(one('JCBカード', 6, 16), 'jcb', '2027-08').length).toBe(1)
+    expect(amounts(one('JCBカード', 6, 16), '2027-07')[1]).toEqual(['JCBカード', 5900])   // 8/10 は 7月度
+    expect(bigsOn(one('JCBカード', 12, 29, {}, { year: 2026 }), 'jcb', '2027-02').length).toBe(1)   // 年をまたぐ
+  })
+  it('明細か請求額が入ったら足さない。使った額を入れた日までの分も足さない', () => {
+    expect(amounts(one('楽天カード', 6, 6, { cards: { totals: [{ card: 'rakuten', month: '2027-07', amount: 80000 }], months: [], installments: [] } }), '2027-07')[0]).toEqual(['楽天カード', 80000])
+    const used = (used_date: string) => amounts(one('楽天カード', 6, 6, { cards: { totals: [], months: [{ card: 'rakuten', month: '2027-07', used: 30000, used_date, billed: null }], installments: [] } }), '2027-07')[0][1]
+    expect([used('2027-06-05'), used('2027-06-06')]).toEqual([35900, 30000])
+  })
+  it('くりかえしの先の年も同じ。カードの行が無い月と、カード以外は、特別費のまま数える', () => {
+    expect(amounts(one('JCBカード', 6, 6, {}, { repeat: 'yearly' }), '2028-06')).toEqual([['楽天カード', 0], ['JCBカード', 5900]])
+    expect(amounts(one('楽天カード', 6, 6, { rules: [] }), '2027-05')).toEqual([['Amazon', 5900]]); expect(amounts(one('現金', 6, 6), '2027-05').length).toBe(3)
   })
 })

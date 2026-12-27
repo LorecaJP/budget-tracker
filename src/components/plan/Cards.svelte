@@ -13,7 +13,7 @@
   import { deleteInstallment, insertInstallment, insertPlanRule, saveCardMonth, updateRakutenCategoryByMerchant } from '../../lib/db'
   import type { RakutenTx } from '../../lib/types'
   import { billed, billMonth, cardOf, CARD_IDS, CARDS, extraIn, lastMonth, nextBillMonth, restOf, timesOf, usageRange, type CardId, type Installment } from '../../lib/plan/cards'
-  import { cardView, COLORS, ringParts, salaryAccount, type HomeInput, type Part } from '../../lib/plan/home'
+  import { bigsOn, cardView, COLORS, ringParts, salaryAccount, type HomeInput, type Part } from '../../lib/plan/home'
   import { keyDiff, keyRange, parseKey, periodOfDate, shiftKey } from '../../lib/plan/allocation'
   import { amtText, comma, num, todayIso, yen } from '../../lib/plan/ui'
 
@@ -161,6 +161,7 @@
       {#if !inp.rules.some(x => cardOf(x) === s.card)}<div class="hm-card" class:gap={!fromPdf}><button class="hm-l act" disabled={busy} onclick={() => toHome(s.card)}><span>ホームの毎月の支払いに足す</span><span></span></button></div>{/if}
       <div class="hm-card end gap">{#each prev3 as k (k)}{@const p = cardView(inp, s.card, k)}{@render line(title(k), amt(p))}{/each}</div>
       {#if extraIn(data, s.card, v.month) && billed(data, s.card, v.month) == null}<div class="hm-card end">{@render line('うち分割・リボ', yen(extraIn(data, s.card, v.month)))}</div>{/if}
+      {#if v.approx}{@const on = bigsOn(inp, s.card, v.month)}{#if on.length}<h2 class="hm-gh"><span>うち特別費</span>{yen(on.reduce((t, b) => t + b.amount, 0))}</h2><div class="hm-card end">{#each on as b (b.name + b.date)}{@render line(`${b.name}（${md(b.date)}）`, yen(b.amount))}{/each}</div>{/if}{/if}
     {:else if s.t === 'use'}
       {@const u = USES[s.n]}
       <div class="hm-big"><PlanIcon icon={u.icon} bg={COLORS[u.color]} size={76} /><strong>{u.name}</strong><strong class="v">{yen(uses.find(x => x.n === s.n)?.amount ?? 0)}</strong></div>

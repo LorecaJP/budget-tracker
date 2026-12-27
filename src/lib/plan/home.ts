@@ -5,7 +5,7 @@ import {
   bigDate, bigPayKey, dueDateIn, keyDiff, monthKey, parseKey, periodOfDate, periodRange, ruleInMonth, shiftKey,
   type AccountLite, type BigPayment, type PlanInput, type PlanRule,
 } from './allocation'
-import { billed, billMonth, billDate, cardOf, extraIn, known, NO_CARDS, type CardData, type CardId } from './cards'
+import { billed, billKey, billMonth, billDate, cardOf, cardPaid, extraIn, known, nextBillMonth, NO_CARDS, type CardData, type CardId } from './cards'
 import type { TaxLinks } from './tax'
 
 export type Source = 'salary' | 'savings' | 'bonus' | 'extra'
@@ -27,6 +27,7 @@ export interface HomeItem {
   refId: string
   key: string                    // 払う月度
   card: CardId | null            // カードの請求
+  via: { card: CardId; date: string } | null   // カードで払う特別費：どのカードで、いつ引き落とされるか（額はカードの請求の方で数える）
   virtualYear: number | null
   group: Group
   name: string
@@ -106,20 +107,43 @@ function sourceOf(inp: PlanInput, key: string, kind: 'payment' | 'big', id: stri
   return (l?.source === 'bonus' && !isBonusMonth(key) ? null : l?.source) ?? (kind === 'payment' && key < UNSORTED_FROM ? 'salary' : null)
 }
 
+// ---------- カードで払う特別費 ----------
+// 払い方でカードを選んだ特別費は、カードの請求に足して1回だけ数える。明細（請求額）が入った月は、その中に入っているので足さない。
+const cardRule = (inp: HomeInput, card: CardId, key: string) => inp.rules.find(r => cardOf(r) === card && r.direction === 'out' && ruleInMonth(r, key, inp.startDay)) ?? null
+function viaOf(inp: HomeInput, b: BigPayment): { card: CardId; month: string; key: string } | null {
+  const card = cardPaid(b.pay_method)
+  if (!card) return null
+  const month = nextBillMonth(card, bigDate(b)), key = billKey(card, month, inp.startDay)
+  return cardRule(inp, card, key) ? { card, month, key } : null   // 毎月の支払いにカードの行が無い月は、足す先が無いので特別費のまま数える
+}
+// その請求に足す特別費。「今日までに使った額」を入れた日までに払ったものは、もうその中に入っている
+export function bigsOn(inp: HomeInput, card: CardId, month: string): { name: string; date: string; amount: number }[] {
+  const used = inp.cards?.months.find(x => x.card === card && x.month === month)
+  return occurrences(inp.bigs, parseKey(month).y).flatMap(({ big: b }) => {
+    const v = viaOf(inp, b), date = bigDate(b), amount = b.actual_amount ?? b.budget_amount
+    if (v?.card !== card || v.month !== month || !amount || (used?.used != null && used.used_date && date <= used.used_date)) return []
+    return [{ name: b.name, date, amount }]
+  }).sort((a, b) => cmp(a.date, b.date))
+}
+
 // カードの、その月度の請求。決まった額（明細・手入力）が無ければ approx。
 // least＝いま分かっている分だけの額（このあと増える）。approx で least でないのは、オーナーが自分で入れた目安
 export interface CardView { card: CardId; month: string; date: string; amount: number | null; approx: boolean; least: boolean; rule: PlanRule | null }
 export function cardView(inp: HomeInput, card: CardId, key: string): CardView {
   const d = inp.cards ?? { ...NO_CARDS, totals: (inp.cardTotals ?? []).map(t => ({ ...t, card: 'rakuten' as const })) }
   const month = billMonth(card, key, inp.startDay)
-  const rule = inp.rules.find(r => cardOf(r) === card && r.direction === 'out' && ruleInMonth(r, key, inp.startDay)) ?? null
+  const rule = cardRule(inp, card, key), bigs = sumOf(bigsOn(inp, card, month))
   const line = rule ? inp.lines.find(l => l.period_month === key && l.payment_id === rule.id) : undefined
   const sure = line?.actual ?? billed(d, card, month)
-  const own = line?.planned ?? (rule?.amount ? rule.amount + extraIn(d, card, month) : null)   // 自分で入れた目安
-  return { card, month, date: billDate(card, key, inp.startDay), amount: sure ?? own ?? known(d, card, month), approx: sure == null, least: sure == null && own == null, rule }
+  const own = line?.planned ?? (rule?.amount ? rule.amount + extraIn(d, card, month) + bigs : null)   // 自分で入れた目安
+  return { card, month, date: billDate(card, key, inp.startDay), amount: sure ?? own ?? ((known(d, card, month) ?? 0) + bigs || null), approx: sure == null, least: sure == null && own == null, rule }
 }
 
-export function homeItems(inp: HomeInput, key: string): HomeItem[] {
+// その月度に数えるもの。カードで払う特別費は、カードの請求の方に入っているので出さない
+export const homeItems = (inp: HomeInput, key: string) => allItems(inp, key).filter(i => !i.via)
+// 特別費のページ用：カードで払うものも出す
+export const specialItems = (inp: HomeInput, key: string) => allItems(inp, key).filter(i => i.group === 'special')
+function allItems(inp: HomeInput, key: string): HomeItem[] {
   const { startDay, today } = inp
   const items: HomeItem[] = []
   for (const r of inp.rules) {
@@ -129,7 +153,7 @@ export function homeItems(inp: HomeInput, key: string): HomeItem[] {
     const date = r.due_day ? dueDateIn(key, r.due_day, startDay, 'out').date : r.due_date ?? null
     const day = r.due_day ?? (r.due_date ? Number(r.due_date.slice(8, 10)) : 99)
     items.push({
-      id: `p:${r.id}`, kind: 'payment', refId: r.id, virtualYear: null, group: groupOf(r, inp.divisions), name: r.name,
+      id: `p:${r.id}`, kind: 'payment', refId: r.id, via: null, virtualYear: null, group: groupOf(r, inp.divisions), name: r.name,
       key, card: c, amount: card?.amount ?? line?.actual ?? line?.planned ?? r.amount, approx: card?.approx ?? false, least: card?.least ?? false,
       saved: 0, date, dateLabel: date ? md(date) : `${parseKey(key).m}月中`,
       paid: date != null && date < today, accountId: r.account_id, payMethod: r.pay_method ?? '',
@@ -140,9 +164,9 @@ export function homeItems(inp: HomeInput, key: string): HomeItem[] {
   const end = periodRange(key, startDay).end
   for (const { big: b, virtualYear } of occurrences(inp.bigs, parseKey(key).y + 1)) {
     if (bigPayKey(b, startDay) !== key || (b.tax_key && b.actual_amount === 0)) continue   // 税金の項目は 0 円にして消す
-    const date = b.due_day ? bigDate(b) : null
+    const date = b.due_day ? bigDate(b) : null, v = viaOf(inp, b)
     items.push({
-      id: virtualYear ? `v:${b.id}:${virtualYear}` : `b:${b.id}`, kind: 'big', refId: b.id, key, card: null, virtualYear, group: 'special', name: b.name,
+      id: virtualYear ? `v:${b.id}:${virtualYear}` : `b:${b.id}`, kind: 'big', refId: b.id, key, card: null, via: v && { card: v.card, date: billDate(v.card, v.key, startDay) }, virtualYear, group: 'special', name: b.name,
       amount: b.actual_amount ?? b.budget_amount, approx: false, least: false, saved: Math.min(b.saved_opening ?? 0, b.actual_amount ?? b.budget_amount),
       date, dateLabel: date ? md(date) : `${b.planned_month}月中`, paid: b.actual_amount != null || (date ? date < today : end < today),
       accountId: b.account_id, payMethod: b.pay_method ?? '', source: virtualYear ? null : sourceOf(inp, key, 'big', b.id),

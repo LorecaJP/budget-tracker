@@ -61,6 +61,9 @@ export function known(d: CardData, card: CardId, month: string): number | null {
   const used = d.months.find(x => x.card === card && x.month === month)?.used ?? 0
   return used + extraIn(d, card, month) || null
 }
+// 特別費の「払い方」で、カードを選んでいるか
+export const cardPaid = (payMethod: string | null | undefined): CardId | null => CARD_IDS.find(c => CARDS[c].name === payMethod) ?? null
+export const billKey = (card: CardId, month: string, startDay: number) => (CARDS[card].payDay >= startDay ? month : shiftKey(month, -1))   // billMonth の逆
 export const nextBillMonth = (card: CardId, today: string) => {   // 今日の買い物が入る請求の月
   const y = +today.slice(0, 4), m = +today.slice(5, 7), dd = +today.slice(8, 10)
   return shiftKey(monthKey(y, m), dd > CARDS[card].close ? 2 : 1)
