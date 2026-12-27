@@ -33,3 +33,18 @@ export const commit = () => { const e = document.activeElement; if (e instanceof
 
 // タブごとに見ていた月やページ（同じタブをもう一度押すと忘れる）
 export const place: Record<string, string | undefined> = {}
+
+// 下から出る画面を開いている間、後ろを動かさない。中身が短い時や、端まで動かした時に、iPhone では指の動きが後ろに伝わるため
+export function holdBack(dlg: () => HTMLElement | null | undefined): () => void {
+  let y = 0
+  const start = (e: TouchEvent) => { y = e.touches[0].clientY }
+  const move = (e: TouchEvent) => {
+    const d = dlg()
+    if (!d?.matches('[open]') || e.touches.length > 1) return
+    const dy = e.touches[0].clientY - y, room = d.scrollHeight - d.clientHeight
+    const inside = e.target !== d && d.contains(e.target as Node)
+    if (!inside || room <= 1 || (dy > 0 && d.scrollTop <= 0) || (dy < 0 && d.scrollTop >= room - 1)) { if (e.cancelable) e.preventDefault() }
+  }
+  document.addEventListener('touchstart', start, { passive: true }); document.addEventListener('touchmove', move, { passive: false })
+  return () => { document.removeEventListener('touchstart', start); document.removeEventListener('touchmove', move) }
+}

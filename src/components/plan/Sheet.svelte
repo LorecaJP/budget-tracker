@@ -2,14 +2,13 @@
   // 下から出る画面（共通）。開いている間、後ろは動かさない
   import { onMount, type Snippet } from 'svelte'
   import './hm.css'
-  import { commit } from '../../lib/plan/live'
+  import { commit, holdBack } from '../../lib/plan/live'
   let { title = '', onclose, onback, children }: { title?: string; onclose: () => void; onback?: () => void; children: Snippet } = $props()
   let dlg: HTMLDialogElement
   onMount(() => {
     dlg.showModal(); document.body.classList.add('modal-open')
-    const stop = (e: TouchEvent) => { if (e.target === dlg) e.preventDefault() }
-    document.addEventListener('touchmove', stop, { passive: false })
-    return () => { document.removeEventListener('touchmove', stop); document.body.classList.remove('modal-open') }
+    const free = holdBack(() => dlg)
+    return () => { free(); document.body.classList.remove('modal-open') }
   })
 </script>
 

@@ -47,6 +47,12 @@ describe('手元のお金と支払い', () => {
     const again = accounts.map(a => (a.id === 'r' ? { ...a, balance: 99, balance_date: '2027-01-13' } : a))
     expect(coverOf(inp({ today: '2027-01-13' }), again, '2027-02').accounts[0].balance).toBe(99)
   })
+  it('えみの給料は手で入れられる。使うのはその月度の間だけ', () => {
+    const put = (date: string) => accounts.map(a => (a.id === 'e' ? { ...a, balance: 55000, balance_date: date } : a))
+    expect(coverOf(inp(), put('2026-12-28'), '2026-12').incomes).toMatchObject([{ amount: 55000, approx: false, typed: true }])
+    expect(coverOf(inp(), put('2026-12-20'), '2026-12').incomes).toMatchObject([{ amount: 90000, approx: true, typed: false }])
+    expect(coverOf(inp({ today: '2027-01-02' }), put('2026-12-28'), '2026-12').accounts[0].balance).toBe(255000)   // 入る日が過ぎたら、ゆうき楽天に足す
+  })
   it('口座を決めていない特別費は、日が過ぎても残す。移す額の初めの値は、その口座の毎月の支払い', () => {
     expect(coverOf(inp({ today: '2027-02-12' }), accounts, '2027-02').big.map(i => i.name)).toContain('車検'); expect(moveGuess(inp(), 'y')).toBe(75000)
   })
@@ -59,12 +65,12 @@ describe('日にち順の残り', () => {
   const c = coverOf(inp(), accounts, '2027-02'), none = new Set<string>()
   it('日にち順に足し引きする。0円は出さない。最後の残りは、全体の計算と同じ', () => {
     const r = stepsOf(c, none, none)
-    expect(r.now).toBe(210000)
-    expect(r.steps.map(s => [s.when, s.name, s.amount, s.after])).toEqual([['12/31', 'えみ給料', 90000, 300000], ['1/5', 'おこづかい', -30000, 270000], ['1/12', 'JCBカード', -120000, 150000], ['2/9', '車検', -100000, 50000], ['3/10', 'JCBカード', -150000, -100000]])
+    expect(r.now).toBe(300000)   // えみの給料（予定）も、最初から手元のお金
+    expect(r.steps.map(s => [s.when, s.name, s.amount, s.after])).toEqual([['1/5', 'おこづかい', -30000, 270000], ['1/12', 'JCBカード', -120000, 150000], ['2/9', '車検', -100000, 50000], ['3/10', 'JCBカード', -150000, -100000]])
     expect(r.steps.at(-1)!.after).toBe(totalsOf(c, none, none).left); expect(r.max).toBe(300000)
   })
   it('外した行は残るが、残りは変わらない。先の月の給料の残りは、選んだ時だけ', () => {
     const car = rowId(c.big.find(i => i.name === '車検')!), r = stepsOf(c, new Set([car]), new Set(['later|2027-01']))
-    expect(r.steps.map(s => [s.name, s.counted, s.after]).slice(3)).toEqual([['1月の給料残り', true, 385000], ['車検', false, 385000], ['JCBカード', true, 235000]])
+    expect(r.steps.map(s => [s.name, s.counted, s.after]).slice(2)).toEqual([['1月の給料残り', true, 385000], ['車検', false, 385000], ['JCBカード', true, 235000]])
   })
 })
