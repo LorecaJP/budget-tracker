@@ -402,7 +402,7 @@ npm run build            # 本番ビルド確認
   - カードの引き落としは月度で数える：楽天27日＝同じ月、JCB10日＝次の月（`billMonth`）。
 - 明細を読み込む：`statement.ts` が見分ける。文字の無いPDF（スキャン）は給与明細とみなして OCR。**給与も楽天も、新しい分を入れてから前の分を消す**（途中で失敗しても無くならない）。
   - **カードは CSV を読める**（`src/lib/cardcsv.ts`。オーナーは楽天 e-NAVI と MyJCB から CSV を出す。楽天は UTF-8・JCB は Shift_JIS）。本物のCSVで、JCB は明細に書いてある請求額と合計が一致、楽天は「当月請求額」の列の合計と一致。額は「その月に請求される額」（分割は今回の分・手数料こみ）。3回以上の分割とリボは使いみち「分割・リボ」。名前・カード番号は取り出さない。JCB の PDF は読めない（CSV を選ぶよう出す）。
-  - JCB も `rakuten_transactions` に入れ、`card`（'rakuten'/'jcb'）で分ける。入れ物は **`supabase/cards_jcb.sql`（本番DBには未適用。オーナーの了承待ち）**。列が無い間は JCB だけ登録できない。`listCardTx`＝両方、`listRakutenTx`（古い画面）＝楽天だけ。
+  - JCB も `rakuten_transactions` に入れ、`card`（'rakuten'/'jcb'）で分ける。入れ物は **`supabase/cards_jcb.sql`（本番DBに適用済み 2026-12-27）**。`listCardTx`＝両方、`listRakutenTx`（古い画面）＝楽天だけ。
   - 楽天のPDFで、利用者が「ETC」の行（高速代）を読み飛ばしていたので直した。
   - 本物の明細（PDF・CSV）や中の額・名前は、リポジトリに入れない（テストは作り物の数字）。
 - 扶養：最初に開くのは「今月のシフトの給料が入る年」（12月は翌年）。月初1〜5日の支給は前の月末分とみなす（`payKeyOf`）。額は 明細 ＞ 手入力 ＞ シフト。交通費の見込みは1日360円（`COMMUTE_PER_DAY`）。
