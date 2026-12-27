@@ -5,11 +5,11 @@
   import Sheet from './Sheet.svelte'
   import { setAccountBalance } from '../../lib/db'
   import { keyDiff, keyRange, parseKey, periodOfDate, shiftKey } from '../../lib/plan/allocation'
-  import { coverOf, moveGuess, payBlocks, pillars, rowId, totalsOf, type Seg } from '../../lib/plan/cover'
+  import { coverOf, moveGuess, stepsOf, totalsOf } from '../../lib/plan/cover'
   import { coverPref } from '../../lib/plan/coverpref.svelte'
-  import { COLORS, type HomeInput, type HomeItem } from '../../lib/plan/home'
+  import type { HomeInput } from '../../lib/plan/home'
   import { sync } from '../../lib/plan/live'
-  import { amtText, comma, num, yen } from '../../lib/plan/ui'
+  import { comma, num, yen } from '../../lib/plan/ui'
   import type { Account } from '../../lib/types'
 
   let { inp, accounts, save, onclose }: { inp: HomeInput; accounts: Account[]; save: (...f: (() => PromiseLike<{ error: unknown }>)[]) => Promise<boolean>; onclose: () => void } = $props()
@@ -19,15 +19,10 @@
   const t = $derived(totalsOf(c, coverPref.off, coverPref.on))
   const m = (k: string) => `${parseKey(k).m}月度`
   const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`
-  // 2本の柱。押すと、お金は残高、支払いは選ぶ画面を開く
-  let page = $state<'top' | 'money' | 'pay' | 'move'>('top')
-  const all = $derived([...c.big, ...c.monthly].filter(i => !coverPref.off.has(rowId(i))))
-  const bars = $derived(pillars([
-    ...c.accounts.map(a => ({ id: a.id, name: a.name, amount: a.balance ?? 0, color: accounts.find(x => x.id === a.id)?.color || COLORS[10] })),
-    ...c.incomes.filter(i => !coverPref.off.has(i.id)).map(i => ({ id: i.id, name: i.name, amount: i.amount, color: COLORS[/えみ/.test(i.name) ? 8 : 3] })),
-    ...c.later.filter(l => coverPref.on.has(l.id)).map(l => ({ id: l.id, name: `${m(l.key)}の残り`, amount: l.left, color: COLORS[3] })),
-  ], payBlocks(all)))
-  const TITLE = { top: '手元のお金と支払い', money: '残高を直す', pay: '支払いを選ぶ', move: 'お金を移す' }
+  // 日にち順に、払った後の残りを見る。行を押すと、数えるかどうかが変わる
+  let page = $state<'top' | 'money' | 'move'>('top')
+  const line = $derived(stepsOf(c, coverPref.off, coverPref.on))
+  const TITLE = { top: '手元のお金と支払い', money: '残高を直す', move: 'お金を移す' }
   // いつまで：その月度の最後の支払いの日
   const lastDate = (k: string) => coverOf(inp, accounts, k).big.filter(i => i.key === k && i.date).at(-1)?.date
 
@@ -54,16 +49,6 @@
 {#snippet pick(name: string, sub: string, text: string, on: boolean, tap: () => void)}
   <button class="hm-l hm-cnt" aria-pressed={on} onclick={tap}><i class="ck">{#if on}<PlanIcon icon="check" size={20} />{/if}</i><span>{name}<small>{sub}</small></span><b>{text}</b></button>
 {/snippet}
-{#snippet pay(i: HomeItem)}{@render pick(i.name, i.dateLabel, amtText(i), !coverPref.off.has(rowId(i)), () => coverPref.flip('off', rowId(i)))}{/snippet}
-
-{#snippet col(name: string, total: string, l: Seg[], to: 'money' | 'pay')}
-  <div>
-    <h2>{name}<b>{total}</b></h2>
-    <button class="hm-pil" aria-label="{TITLE[to]}" onclick={() => page = to}>
-      {#each l as x (x.id)}<span class:gap={x.gap} class:one={x.h < 42} style:height="{x.h}px" style:--r={x.color}>{#if x.gap && !t.entered}<b>残高がまだ</b>{:else}<b>{x.name}</b><em>{yen(x.amount)}</em>{/if}</span>{/each}
-    </button>
-  </div>
-{/snippet}
 
 <Sheet title={TITLE[page]} {onclose} onback={page === 'top' ? undefined : () => page = 'top'}>
 {#if page === 'move'}
@@ -86,16 +71,21 @@
     </div>
   {/if}
   <div class="hm-end"></div>
-{:else if page === 'pay'}
-  <div class="hm-card gap">{#each c.big as i (rowId(i))}{@render pay(i)}{/each}{#each c.monthly as i (rowId(i))}{@render pay(i)}{/each}</div>
-  <div class="hm-end"></div>
 {:else}
-  <div class="hm-cover" role="status">
-    {#if t.entered}<span>{t.left < 0 ? '足りない' : 'あまる'}</span><strong>{yen(Math.abs(t.left))}</strong>
-    {:else}<button class="hm-link" onclick={() => page = 'money'}>残高を入れる</button>{/if}
+  <div class="hm-now">
+    <div><span>いま</span>{#if t.entered}<b>{yen(line.now)}</b>{:else}<button onclick={() => page = 'money'}>残高を入れる</button>{/if}</div>
+    <div><label><select aria-label="いつまで" value={until} onchange={e => coverPref.setUntil(e.currentTarget.value)}>{#each keyRange(cur, shiftKey(cur, 12)) as k (k)}{@const d = lastDate(k)}<option value={k}>{d ? `${keyDiff(cur, k) >= 11 ? d.slice(0, 4) + '年' : ''}${Number(d.slice(5, 7))}月${Number(d.slice(8, 10))}日の後` : `${parseKey(k).y}年${m(k)}の後`}</option>{/each}</select><i class="hm-cv"></i></label><b role="status">{t.entered ? yen(t.left) : '―'}</b></div>
   </div>
-  <div class="hm-until"><select aria-label="いつまで" value={until} onchange={e => coverPref.setUntil(e.currentTarget.value)}>{#each keyRange(cur, shiftKey(cur, 12)) as k (k)}{@const d = lastDate(k)}<option value={k}>{d ? `${keyDiff(cur, k) >= 11 ? d.slice(0, 4) + '年' : ''}${Number(d.slice(5, 7))}月${Number(d.slice(8, 10))}日の支払いまで` : `${parseKey(k).y}年${m(k)}まで`}</option>{/each}</select><i class="hm-cv"></i></div>
-  <div class="hm-pils">{@render col('お金', yen(t.money), bars.money, 'money')}{@render col('支払い', yen(t.pay) + (t.least ? '〜' : ''), bars.pays, 'pay')}</div>
-  <div class="hm-trio"><button onclick={() => page = 'money'}>残高を直す</button><button disabled={!t.entered} onclick={start}>お金を移す</button><button onclick={() => page = 'pay'}>支払いを選ぶ</button></div>
+  <div class="hm-card">
+    {#each line.steps as x (x.id)}
+      <button class="hm-step" class:off={!x.counted} aria-pressed={x.counted} onclick={() => coverPref.flip(x.kind, x.id)}>
+        <small>{x.when}</small><PlanIcon icon={x.icon} bg={x.color} size={32} />
+        <span><b>{x.name}</b><em class:in={x.amount > 0}>{x.amount > 0 ? '＋' : ''}{x.approx ? '約' : ''}{yen(x.amount)}{x.least ? '〜' : ''}</em></span>
+        {#if x.counted && t.entered}<span class="r"><b>{yen(x.after)}</b><i><i style="width:{Math.max(0, x.after / line.max * 100)}%"></i></i></span>
+        {:else if !x.counted}<span class="r">数えない</span>{/if}
+      </button>
+    {:else}<p class="hm-msg" style="padding-bottom:40px">支払いはありません</p>{/each}
+  </div>
+  <div class="hm-duo"><button onclick={() => page = 'money'}>残高を直す</button><button disabled={!t.entered} onclick={start}>お金を移す</button></div>
 {/if}
 </Sheet>
