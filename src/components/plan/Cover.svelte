@@ -12,7 +12,7 @@
   import { amtText, comma, num, yen } from '../../lib/plan/ui'
   import type { Account } from '../../lib/types'
 
-  let { inp, accounts, save, onclose, onadd }: { inp: HomeInput; accounts: Account[]; save: (f: () => PromiseLike<{ error: unknown }>) => unknown; onclose: () => void; onadd: () => void } = $props()
+  let { inp, accounts, save, onclose }: { inp: HomeInput; accounts: Account[]; save: (f: () => PromiseLike<{ error: unknown }>) => unknown; onclose: () => void } = $props()
   const cur = $derived(periodOfDate(inp.today, inp.startDay))
   const until = $derived(coverPref.untilFrom(cur))
   const c = $derived(coverOf(inp, accounts, until))
@@ -42,7 +42,7 @@
   </div>
   {#if c.incomes.length || c.later.length}
     <div class="hm-card gap">
-      {#each c.incomes as i (i.id)}{@render pick(i.name, `${md(i.date)}に入る`, (i.approx ? '約' : '') + yen(i.amount), !coverPref.off.has(i.id), () => coverPref.flip('off', i.id))}{/each}
+      {#each c.incomes as i (i.id)}{@render pick(i.name, `${md(i.date)}${i.date > inp.today ? 'に入る' : 'に入った'}`, (i.approx ? '約' : '') + yen(i.amount), !coverPref.off.has(i.id), () => coverPref.flip('off', i.id))}{/each}
       {#each c.later as l (l.id)}{@render pick(`${m(l.key)}の給料の残り`, '毎月の支払いを引いた後', `約${yen(l.left)}`, coverPref.on.has(l.id), () => coverPref.flip('on', l.id))}{/each}
     </div>
   {/if}
@@ -61,6 +61,5 @@
     <div class="hm-card gap"><button class="hm-l" aria-expanded={more} onclick={() => more = !more}><span>毎月の支払いの中身</span><i class="hm-cv" class:up={more}></i></button></div>
     {#if more}<div class="hm-card gap">{#each c.monthly as i (rowId(i))}{@render pay(i)}{/each}</div>{/if}
   {/if}
-  <div class="hm-card gap"><button class="hm-l act" onclick={onadd}><span>大きな支払いを足す</span><span></span></button></div>
   <div class="hm-end"></div>
 </Sheet>
