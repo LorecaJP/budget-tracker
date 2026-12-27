@@ -10,6 +10,8 @@
   import Ring from './Ring.svelte'
   import Sheet from './Sheet.svelte'
   import Subs from './Subs.svelte'
+  import Watch from './Watch.svelte'
+  import { lastWatchMonth, readWatch, watchMonths, type Watch as Shop } from '../../lib/plan/watch'
   import { getMonthStartDay } from '../../lib/month'
   import { deleteInstallment, insertInstallment, insertPlanRule, saveCardMonth, updateRakutenCategoryByMerchant } from '../../lib/db'
   import type { RakutenTx } from '../../lib/types'
@@ -32,7 +34,10 @@
   let hi = $state<string | null>(null)
   type S = { t: 'months' } | { t: 'card'; card: CardId } | { t: 'use'; n: number } | { t: 'store'; n: number; store: string } | { t: 'inst'; id: string } | { t: 'add' }
   let sheet = $state<S | null>(null)
-  let subs = $state(false)
+  let subs = $state(false), watching = $state(false)
+  let shops = $state.raw<Shop[]>((() => { try { return readWatch(localStorage.getItem('yutori_watch')) } catch { return readWatch(null) } })())
+  function saveShops(l: Shop[]) { shops = l; try { localStorage.setItem('yutori_watch', JSON.stringify(l)) } catch { /* 保存できなくても動く */ } }
+  const watchLast = $derived(lastWatchMonth(txs))
   const perMonth = $derived(inp ? subList(inp).reduce((s, r) => s + r.per, 0) : 0)
 
   async function reload() {
@@ -133,7 +138,7 @@
     </div>
     {@const box = view === 'grid' ? 'hm-grid' : 'hm-card'}
     <div class={box}>{#each views as v (v.card)}{@render row('card', CARDS[v.card].color, CARDS[v.card].name, md(v.date), amt(v), () => sheet = { t: 'card', card: v.card })}{/each}</div>
-    <div class="hm-card gap"><button class="hm-l" onclick={() => subs = true}><span>サブスク</span><span>毎月 {yen(perMonth)}</span></button></div>
+    <div class="hm-card gap"><button class="hm-l" onclick={() => subs = true}><span>サブスク</span><span>毎月 {yen(perMonth)}</span></button><button class="hm-l" onclick={() => watching = true}><span>減らしたい店</span><span>{watchLast ? `${+watchLast.slice(5)}月 ${yen(shops.reduce((s, w) => s + (watchMonths(w, txs, 1)[0]?.amount ?? 0), 0))}` : ''}</span></button></div>
     {#if uses.length}
       <h2 class="hm-gh"><span>使いみち{pick === 'all' && useCards.length === 1 ? `（${CARDS[useCards[0]].short}）` : ''}</span>{yen(uses.reduce((s, u) => s + u.amount, 0))}</h2>
       <div class={box}>{#each [...uses].sort((a, b) => b.amount - a.amount) as u (u.n)}{@render row(u.icon, u.color, u.name, '', yen(u.amount), () => sheet = { t: 'use', n: u.n })}{/each}</div>
@@ -144,6 +149,7 @@
   {/if}
 </div>
 <Toast text={toast} />
+{#if watching}<Watch list={shops} {txs} onsave={saveShops} onclose={() => watching = false} />{/if}
 {#if subs && inp}<Subs {inp} {save} {busy} onclose={() => subs = false} />{/if}
 
 {#if sheet && inp}
