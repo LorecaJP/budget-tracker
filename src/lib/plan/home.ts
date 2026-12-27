@@ -317,5 +317,5 @@ export function parseQuick(text: string, today: string): Quick {
 
 // 給料が入る口座（印が無ければ、名前に「楽天」と「ゆうき」がある口座）
 export function salaryAccount<T extends { id: string; name: string; role?: string | null }>(accounts: T[]): T | null {
-  return accounts.find(a => a.role === 'salary') ?? accounts.find(a => a.name.includes('楽天') && a.name.includes('ゆうき') && a.role !== 'savings') ?? null
+  return accounts.find(a => a.role === 'salary') ?? accounts.find(a => a.name.includes('楽天') && a.name.includes('ゆうき') && a.role !== 'savings' && a.role !== 'keep') ?? null
 }

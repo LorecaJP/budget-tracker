@@ -11,7 +11,8 @@ import { isBusinessDay } from '../businessday'
 // ---------- 入力の型（DBの行と同じ形。types.ts からも使う） ----------
 export type Direction = 'out' | 'in'
 export type Repeat = 'once' | 'yearly' | 'every2y'
-export type AccountRole = 'normal' | 'salary' | 'savings'
+// savings＝取り置き（先の支払いのために置いておく）/ keep＝本来の貯金（使わない。残高を見るだけ）
+export type AccountRole = 'normal' | 'salary' | 'savings' | 'keep'
 
 export interface PlanRule {
   id: string

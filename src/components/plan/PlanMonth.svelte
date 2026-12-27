@@ -206,7 +206,7 @@
     await setAccountRole(a.id, role)
     await reload()
   }
-  const ROLE_LABEL: Record<AccountRole, string> = { normal: 'ふつう', salary: '給料の受け取り', savings: '割り当てに使う貯金' }
+  const ROLE_LABEL: Record<AccountRole, string> = { normal: 'ふつう', salary: '給料の受け取り', savings: '割り当てに使う貯金', keep: '貯金（使わない）' }
 
   const ratio = $derived(m && m.sources > 0 ? Math.max(0, Math.min(100, Math.round(m.allocSum / m.sources * 100))) : 0)
   const hasSalary = $derived(accounts.some(a => a.role === 'salary'))

@@ -269,6 +269,7 @@
     ? [{ ...SOURCES[1], k: currentKey }, ...[nextBonusMonth(currentKey), shiftKey(nextBonusMonth(currentKey), 6)].map(k => ({ ...SOURCES[2], name: `${parseKey(k).m}月の賞与`, k }))]
     : sourcesIn(key).map(s => ({ ...s, k: key })))
   function openPot(s: Source, k: string) { potId = s; potAt = k; open('pot') }
+  const usable = $derived(accounts.filter(a => a.role !== 'keep'))   // 本来の貯金（使わない口座）は、支払いに選べない
   const savingsAcc = $derived(accounts.find(a => a.role === 'savings') ?? null)
 
   // ---------- 長押しで動かす ----------
@@ -278,7 +279,7 @@
   const targets = $derived.by(() => {
     if (axis !== 'account' || view === 'box') return sourcesIn(potKey).map(s => ({ id: s.id as string, name: s.id === 'bonus' ? potName('bonus') : s.name, color: s.color, text: leftText(s.id) })).filter(s => !special || s.id !== 'salary')
     const used = accounts.filter(a => inp?.rules.some(r => r.account_id === a.id) || inp?.bigs.some(b => b.account_id === a.id))
-    return (used.length ? used : accounts).map(a => ({ id: a.id, name: a.name, color: a.color || '#8b8b92', text: yen(sumOf(items.filter(i => i.accountId === a.id))) }))
+    return (used.length ? used : usable).map(a => ({ id: a.id, name: a.name, color: a.color || '#8b8b92', text: yen(sumOf(items.filter(i => i.accountId === a.id))) }))
   })
   function leftText(s: Source, p = pots) { const l = p?.[s].left; return l == null ? (s === 'extra' ? 'いつでも' : '―') : yen(l) }
   function down(e: PointerEvent, i: HomeItem) {
@@ -448,7 +449,7 @@
     <div class="hm-big"><strong class="v">{leftText(potId)}</strong>{#if pot.left != null}<span>残り</span>{/if}</div>
     <div class="hm-card">
       {#if potId === 'savings'}
-        <div class="hm-f"><label for="hm-sa">口座</label><select id="hm-sa" use:sync={savingsAcc?.id ?? ''} onchange={e => { const v = e.currentTarget.value; if (v) save(() => setSavingsAccount(v)) }}>{#if !savingsAcc}<option value="">選ぶ</option>{/if}{#each accounts as a (a.id)}<option value={a.id}>{a.name}</option>{/each}</select></div>
+        <div class="hm-f"><label for="hm-sa">口座</label><select id="hm-sa" use:sync={savingsAcc?.id ?? ''} onchange={e => { const v = e.currentTarget.value; if (v) save(() => setSavingsAccount(v)) }}>{#if !savingsAcc}<option value="">選ぶ</option>{/if}{#each usable as a (a.id)}<option value={a.id}>{a.name}</option>{/each}</select></div>
         {#if savingsAcc}{@render money('hm-sb', '残高', savingsAcc.balance ?? null, v => { const id = savingsAcc!.id; return save(() => setAccountBalance(id, v, v == null ? null : today)) })}{/if}
       {:else}
         {@const p = potId}
@@ -489,7 +490,7 @@
           <div class="hm-f"><label for="hm-r">くりかえし</label><select id="hm-r" use:sync={it.repeat ?? 'once'} onchange={e => setRepeat(it, e.currentTarget.value)}><option value="once">1回だけ</option><option value="yearly">毎年</option><option value="every2y">2年ごと</option></select></div>
         {/if}
         <div class="hm-f"><label for="hm-d">日</label><input id="hm-d" inputmode="numeric" autocomplete="off" placeholder="未定" use:sync={(monthly ? rule?.due_day : big?.due_day) ?? ''} onchange={e => setDay(it, e.currentTarget.value)} /><span>日</span></div>
-        <div class="hm-f"><label for="hm-ac">どこから</label><select id="hm-ac" use:sync={it.accountId ?? ''} onchange={e => setAccount(it, e.currentTarget.value || null)}><option value="">決まっていない</option>{#each accounts as a (a.id)}<option value={a.id}>{a.name}</option>{/each}</select></div>
+        <div class="hm-f"><label for="hm-ac">どこから</label><select id="hm-ac" use:sync={it.accountId ?? ''} onchange={e => setAccount(it, e.currentTarget.value || null)}><option value="">決まっていない</option>{#each usable as a (a.id)}<option value={a.id}>{a.name}</option>{/each}</select></div>
         <div class="hm-f"><label for="hm-p">払い方</label><select id="hm-p" use:sync={it.payMethod} onchange={e => patchItem(it, { pay_method: e.currentTarget.value || null })}><option value="">決まっていない</option>{#each PAY as p (p)}<option>{p}</option>{/each}</select></div>
       </div>
       <div class="hm-card gap">
