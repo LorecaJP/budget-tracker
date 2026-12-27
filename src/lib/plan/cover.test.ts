@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { coverOf, rowId, totalsOf } from './cover'
+import { coverOf, moveGuess, rowId, totalsOf } from './cover'
 import type { HomeInput } from './home'
 
 const rule = (id: string, name: string, amount: number, due_day: number, account_id = 'y', x = {}) => ({ id, name, direction: 'out' as const, amount, due_day, account_id, category_id: null, ...x })
@@ -30,16 +30,27 @@ describe('手元のお金と支払い', () => {
     expect(c.later.map(l => [l.key, l.salary, l.monthly])).toEqual([['2027-01', 340000, 105000], ['2027-02', 340000, 105000]])
     expect(totalsOf(c, new Set(), new Set(['later|2027-01'])).left).toBe(-100000 + 235000)
   })
-  it('えみの給料は、入った後もその月度の間は数える（口座を出さないため）', () => {
-    const at = (today: string) => coverOf(inp({ today, incomeActuals: [pay('2026-12', 'えみ給料', 95000), pay('2026-12', 'ゆうき給料', 250000)] }), accounts, '2027-02').incomes.map(i => [i.name, i.amount, i.approx])
-    expect(at('2027-01-05')).toEqual([['えみ給料', 95000, false]])
-  })
   it('いつまで、で先の支払いが変わる', () => {
     expect(coverOf(inp(), accounts, '2026-12').big.map(i => i.name)).toEqual(['JCBカード']); expect(coverOf(inp(), accounts, '2026-12').later).toEqual([])
   })
-  it('残高が古い時は、その後に出入りしたものも数える', () => {
+  it('残高は、入れた日のあとに出入りしたものを足し引きして、今日の額にする', () => {
     const old = accounts.map(a => (a.balance == null ? a : { ...a, balance_date: '2026-12-24' }))
-    const c = coverOf(inp(), old, '2026-12')
-    expect(c.incomes.map(i => i.name).sort()).toEqual(['えみ給料', 'ゆうき給料'].sort()); expect(c.monthly.map(i => i.name)).toEqual(['おこづかい'])
+    // ゆうき楽天 200,000 ＋ 25日の給料 250,000。家賃やWi-Fiはゆうちょなので変わらない
+    expect(coverOf(inp(), old, '2026-12').accounts.map(a => [a.id, a.balance])).toEqual([['r', 450000], ['g', 10000]])
+  })
+  it('えみの給料は、おこづかいを引いた額。入る日が過ぎたら、ゆうき楽天の残高に足す。払ったカードは残高から引いて、並べない', () => {
+    const at = (today: string) => coverOf(inp({ today, rules: [...inp().rules, rule('eo', 'えみおこづかい', 20000, 25, 'e')] }), accounts, '2027-02')
+    expect(at('2026-12-28').incomes).toMatchObject([{ name: 'えみ給料', amount: 70000, minus: 20000 }])
+    const jan = at('2027-01-13')
+    expect(jan.incomes).toEqual([]); expect(jan.accounts[0].balance).toBe(200000 + 70000 - 30000 - 120000); expect(jan.big.map(i => i.key)).toEqual(['2027-01', '2027-01', '2027-02'])
+    // 残高を入れ直したら、それまでの出入りは入っているとみなす
+    const again = accounts.map(a => (a.id === 'r' ? { ...a, balance: 99, balance_date: '2027-01-13' } : a))
+    expect(coverOf(inp({ today: '2027-01-13' }), again, '2027-02').accounts[0].balance).toBe(99)
+  })
+  it('口座を決めていない特別費は、日が過ぎても残す。移す額の初めの値は、その口座の毎月の支払い', () => {
+    expect(coverOf(inp({ today: '2027-02-12' }), accounts, '2027-02').big.map(i => i.name)).toContain('車検'); expect(moveGuess(inp(), 'y')).toBe(75000)
+  })
+  it('いつまで、で先の支払いが変わる', () => {
+    expect(coverOf(inp(), accounts, '2026-12').big.map(i => i.name)).toEqual(['JCBカード']); expect(coverOf(inp(), accounts, '2026-12').later).toEqual([])
   })
 })
