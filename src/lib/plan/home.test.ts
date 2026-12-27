@@ -196,7 +196,7 @@ describe('サブスク', () => {
     expect(homeItems(i, '2026-12').map(x => x.name)).toEqual(['楽天カード', 'JCBカード'])
   })
   it('一覧：次に払う日の順。毎年のものは特別費から次の1回だけ。1年の合計は終わる月までで数える', () => {
-    const bigs = [big('p', { name: 'PS', year: 2025, planned_month: 12, due_day: 29, budget_amount: 13900, repeat: 'yearly', pay_method: 'JCBカード' }), big('q', { name: '税金', repeat: 'yearly' }), big('t', { name: '2年ごと', year: 2026, planned_month: 6, due_day: 1, repeat: 'every2y', pay_method: 'JCBカード' })]
+    const bigs = [big('p', { name: 'PS', year: 2025, planned_month: 12, due_day: 29, budget_amount: 13900, repeat: 'yearly', pay_method: 'JCBカード' }), big('q', { name: '税金', repeat: 'yearly' }), big('w', { name: '旅行', repeat: 'yearly', pay_method: 'JCBカード', monthly_amount: 5000 }), big('t', { name: '2年ごと', year: 2026, planned_month: 6, due_day: 1, repeat: 'every2y', pay_method: 'JCBカード' })]
     const l = subList(inp([sub('iCloud+', 1800, 24, 'JCBカード'), sub('アシェット', 4596, 5, '楽天カード', { end_month: '2027-05' }), sub('終わった', 9, 5, '楽天カード', { end_month: '2026-12' })], { bigs }))
     expect(l.map(r => [r.name, r.monthly, r.next, r.year])).toEqual([['PS', false, '2026-12-29', 13900], ['アシェット', true, '2027-01-05', 4596 * 4], ['iCloud+', true, '2027-01-24', 21600], ['2年ごと', false, '2028-06-01', 0]])
   })
