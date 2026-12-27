@@ -182,6 +182,14 @@ describe('サブスク', () => {
   it('名前に「楽天カード」とあっても、カードの請求の行と間違えない', () => {
     expect(homeItems(inp([sub('楽天カードの保険', 500, 5, 'JCBカード')]), '2027-01').map(x => [x.name, x.amount])).toEqual([['楽天カード', 0], ['JCBカード', 500]])
   })
+  it('何か月ごと・何日ごとは、最初の日から数える。月末は、その月の最後の日', () => {
+    const q = sub('痩せ茶', 3694, 0, 'JCBカード', { due_day: null, due_date: '2027-02-05', every_months: 3 }), y = sub('yunth', 3964, 0, 'JCBカード', { due_day: null, due_date: '2027-03-05', every_days: 84 })
+    expect(subDates(q, '2026-12-27', '2027-12-31')).toEqual(['2027-02-05', '2027-05-05', '2027-08-05', '2027-11-05'])
+    expect(subDates(y, '2026-12-27', '2027-12-31')).toEqual(['2027-03-05', '2027-05-28', '2027-08-20', '2027-11-12']); expect(subDates(y, '2027-05-29', '2027-08-20')).toEqual(['2027-08-20'])
+    expect(subDates({ ...q, due_date: '2027-01-31', every_months: 1 }, '2027-02-01', '2027-03-31')).toEqual(['2027-02-28', '2027-03-31'])
+    const i = inp([q, y]); expect(homeItems(i, '2027-02').map(x => x.amount)).toEqual([0, 3694]); expect(homeItems(i, '2027-03').map(x => x.amount)).toEqual([0, 3964])
+    expect(subList(i).map(r => [r.name, r.cycle, r.per, r.year])).toEqual([['痩せ茶', '3か月ごと', 1231, 14776], ['yunth', '84日ごと', 1435, 15856]])
+  })
   it('ホームに見せる分：その月度に払うもの。合計に入る方（homeItems）には出ない', () => {
     const i = inp([sub('iCloud+', 1800, 24, 'JCBカード'), sub('YouTube', 700, 27, 'JCBカード'), sub('Claude', 3000, 23, '楽天カード', { start_month: '2027-02' })])
     expect(subItems(i, '2026-12').map(x => [x.name, x.date, x.via!.date])).toEqual([['YouTube', '2026-12-27', '2027-02-10'], ['iCloud+', '2027-01-24', '2027-03-10']])

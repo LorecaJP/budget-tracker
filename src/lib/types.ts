@@ -71,6 +71,8 @@ export interface ScheduledPayment {
   pay_method?: string | null
   start_month?: string | null
   end_month?: string | null
+  every_months?: number | null   // サブスクの周期（subs.sql で追加）。due_date から数える
+  every_days?: number | null
 }
 
 // 楽天カード明細（家計簿本体とは別管理の分析用テーブル）

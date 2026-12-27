@@ -14,7 +14,7 @@
   import { deleteInstallment, insertInstallment, insertPlanRule, saveCardMonth, updateRakutenCategoryByMerchant } from '../../lib/db'
   import type { RakutenTx } from '../../lib/types'
   import { billed, billMonth, cardOf, CARD_IDS, CARDS, extraIn, lastMonth, nextBillMonth, restOf, timesOf, usageRange, type CardId, type Installment } from '../../lib/plan/cards'
-  import { cardView, chargesOn, COLORS, ringParts, salaryAccount, subList, sumOf, type HomeInput, type Part } from '../../lib/plan/home'
+  import { cardView, chargesOn, COLORS, ringParts, salaryAccount, subList, type HomeInput, type Part } from '../../lib/plan/home'
   import { keyDiff, keyRange, parseKey, periodOfDate, shiftKey } from '../../lib/plan/allocation'
   import { amtText, comma, num, todayIso, yen } from '../../lib/plan/ui'
 
@@ -33,7 +33,7 @@
   type S = { t: 'months' } | { t: 'card'; card: CardId } | { t: 'use'; n: number } | { t: 'store'; n: number; store: string } | { t: 'inst'; id: string } | { t: 'add' }
   let sheet = $state<S | null>(null)
   let subs = $state(false)
-  const perMonth = $derived(inp ? sumOf(subList(inp).filter(s => s.monthly)) : 0)
+  const perMonth = $derived(inp ? subList(inp).reduce((s, r) => s + r.per, 0) : 0)
 
   async function reload() {
     try { const [r, t] = await Promise.all([read.home(), read.rakuten()]); inp = r.inp; txs = t; failed = false }
