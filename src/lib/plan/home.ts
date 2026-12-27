@@ -2,7 +2,7 @@
 //   項目（HomeItem）: その月に払うもの1つ。毎月の項目（scheduled_payments）か、特別費（special_expenses）。
 //   枠（Pot）       : 何で払うか＝給料・貯金・賞与・臨時収入。項目を枠に入れると、枠の残りが減る。
 import {
-  bigDate, bigPayKey, dueDateIn, keyDiff, monthKey, parseKey, periodOfDate, periodRange, ruleInMonth, shiftKey,
+  bigDate, bigPayKey, dueDateIn, keyDiff, monthKey, parseKey, periodOfDate, periodRange, ruleInMonth, shiftKey, up1000,
   type AccountLite, type BigPayment, type PlanInput, type PlanRule,
 } from './allocation'
 import { billed, billKey, billMonth, billDate, cardOf, cardPaid, extraIn, known, nextBillMonth, NO_CARDS, usageRange, type CardData, type CardId } from './cards'
@@ -381,4 +381,39 @@ export function parseQuick(text: string, today: string): Quick {
 // 給料が入る口座（印が無ければ、名前に「楽天」と「ゆうき」がある口座）
 export function salaryAccount<T extends { id: string; name: string; role?: string | null }>(accounts: T[]): T | null {
   return accounts.find(a => a.role === 'salary') ?? accounts.find(a => a.name.includes('楽天') && a.name.includes('ゆうき') && a.role !== 'savings' && a.role !== 'keep') ?? null
+}
+
+// ---------- 特別費のために、毎月いくら取り置くか ----------
+// これから2年の特別費を、お金が出る日の順に並べ、「どの支払いの時も足りる」一番小さい毎月の額を出す。取り置くのは毎月の給料日。
+//   いまの取り置きの残り（残高が入っていれば）は先に使う。給料・賞与・臨時収入・取り置きで払うと決めたものは、もう用意があるので入れない。
+//   ふるさと納税など、税金のページから出る項目は入れない（税金が減る分で戻るため）
+export interface AsidePay { name: string; date: string; amount: number }
+export interface Aside { monthly: number; until: string | null; times: number; total: number; have: number; entered: boolean; pays: AsidePay[]; level: number }   // until＝いちばんきつい支払いの日、level＝何年もならした額
+export function asideOf(inp: HomeInput): Aside {
+  const { today, startDay } = inp, y = Number(today.slice(0, 4)), last = `${y + 2}${today.slice(4)}`
+  const left = potsOf(inp, periodOfDate(today, startDay)).savings.left, have = Math.max(0, left ?? 0)
+  const all = occurrences(inp.bigs, y + 3).flatMap(({ big: b, virtualYear }) => {
+    const v = viaOf(inp, b), amount = (b.actual_amount ?? b.budget_amount) - (left == null ? b.saved_opening ?? 0 : 0)
+    const date = v ? billDate(v.card, v.key, startDay) : bigDate(b)
+    if (b.tax_key || amount <= 0 || date <= today || (!v && (b.actual_amount != null || (!virtualYear && sourceOf(inp, bigPayKey(b, startDay), 'big', b.id))))) return []
+    return [{ name: b.name, date, amount, months: b.repeat === 'yearly' ? 12 : b.repeat === 'every2y' ? 24 : 0 }]
+  }).sort((a, b) => cmp(a.date, b.date))
+  const times = (d: string) => {   // 今日より後、その日までの給料日の回数
+    let n = 0
+    for (let k = today.slice(0, 7); k <= d.slice(0, 7); k = shiftKey(k, 1)) { const pay = `${k}-${String(startDay).padStart(2, '0')}`; if (pay > today && pay <= d) n++ }
+    return Math.max(1, n)
+  }
+  let sum = 0, best = { need: 0, at: -1, times: 1, total: 0 }
+  all.forEach((p, i) => {
+    if (p.date > last) return
+    sum += p.amount
+    const t = times(p.date), need = (sum - have) / t
+    if (need > 0 && need >= best.need) best = { need, at: i, times: t, total: sum }
+  })
+  const seen = new Set<string>()
+  const level = all.reduce((s, p) => { if (!p.months || seen.has(p.name)) return s; seen.add(p.name); return s + p.amount / p.months }, 0)
+  return {
+    monthly: up1000(best.need), until: best.at < 0 ? null : all[best.at].date, times: best.times, total: best.total, have, entered: left != null,
+    pays: all.slice(0, best.at + 1).map(({ name, date, amount }) => ({ name, date, amount })), level: up1000(level),
+  }
 }
