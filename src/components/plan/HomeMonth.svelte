@@ -5,7 +5,7 @@
   import './hm.css'
   import Del from './Del.svelte'
   import Toast from './Toast.svelte'
-  import { commit, live, place, queue, resync, sync } from '../../lib/plan/live'
+  import { commit, holdBack, live, place, queue, resync, sync } from '../../lib/plan/live'
   import { read, seen } from '../../lib/plan/load'
   import Cover from './Cover.svelte'
   import { coverOf, totalsOf } from '../../lib/plan/cover'
@@ -227,7 +227,7 @@
     if (s === 'months') tick().then(() => dlg?.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'center' })) }
   function closeSheet() { commit(); dlg?.close() }
   function onClosed() { sheet = null; potAt = null; document.body.classList.remove('modal-open') }
-  onMount(() => () => document.body.classList.remove('modal-open'))
+  onMount(() => { const free = holdBack(() => dlg); return () => { free(); document.body.classList.remove('modal-open') } })
   function openItem(i: HomeItem) { if (suppress) return; cur = i.id; open('item') }
   $effect(() => { if (sheet === 'item' && item) potAt = item.key })
 

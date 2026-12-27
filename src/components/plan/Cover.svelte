@@ -5,7 +5,7 @@
   import Sheet from './Sheet.svelte'
   import { setAccountBalance } from '../../lib/db'
   import { keyDiff, keyRange, parseKey, periodOfDate, shiftKey } from '../../lib/plan/allocation'
-  import { coverOf, moveGuess, stepsOf, totalsOf } from '../../lib/plan/cover'
+  import { coverOf, emiAccount, moveGuess, stepsOf, totalsOf } from '../../lib/plan/cover'
   import { coverPref } from '../../lib/plan/coverpref.svelte'
   import type { HomeInput } from '../../lib/plan/home'
   import { sync } from '../../lib/plan/live'
@@ -22,9 +22,12 @@
   // 日にち順に、払った後の残りを見る。行を押すと、数えるかどうかが変わる
   let page = $state<'top' | 'money' | 'move'>('top')
   const line = $derived(stepsOf(c, coverPref.off, coverPref.on))
-  const TITLE = { top: '手元のお金と支払い', money: '残高を直す', move: 'お金を移す' }
+  const TITLE = { top: '手元のお金と支払い', money: '手元のお金', move: 'お金を移す' }
   // いつまで：その月度の最後の支払いの日
   const lastDate = (k: string) => coverOf(inp, accounts, k).big.filter(i => i.key === k && i.date).at(-1)?.date
+
+  const emi = $derived(emiAccount(accounts))
+  const setBalance = (id: string, v: number | null) => save(() => setAccountBalance(id, v, v == null ? null : inp.today))
 
   // お金を移す：移す元は、今日の額から引いて今日の残高にする。移す先は、残高が入っていれば足す
   let src = $state(''), dst = $state(''), sum = $state('')
@@ -61,22 +64,22 @@
 {:else if page === 'money'}
   <div class="hm-card gap">
     {#each c.accounts as a (a.id)}
-      <div class="hm-f"><label for="cv-{a.id}">{a.name}</label><input id="cv-{a.id}" inputmode="numeric" autocomplete="off" placeholder="0" use:sync={comma(a.balance)} onchange={e => { const v = num(e.currentTarget.value), id = a.id; save(() => setAccountBalance(id, v, v == null ? null : inp.today)) }} /><span>円</span></div>
+      <div class="hm-f"><label for="cv-{a.id}">{a.name}</label><input id="cv-{a.id}" inputmode="numeric" autocomplete="off" placeholder="0" use:sync={comma(a.balance)} onchange={e => setBalance(a.id, num(e.currentTarget.value))} /><span>円</span></div>
     {/each}
+    {#each c.incomes as i (i.id)}
+      {#if i.her && emi}<div class="hm-f"><label for="cv-e">えみの給料（{md(i.date)}）</label><input id="cv-e" inputmode="numeric" autocomplete="off" placeholder={`約${comma(i.amount)}`} use:sync={i.typed ? comma(i.amount) : ''} onchange={e => setBalance(emi!.id, num(e.currentTarget.value))} /><span>円</span></div>{/if}
+    {/each}
+    <div class="hm-l strong"><span>合計</span><span>{yen(line.now)}</span></div>
   </div>
-  {#if c.incomes.length || c.later.length}
+  {#if c.later.length}
     <div class="hm-card gap">
-      {#each c.incomes as i (i.id)}{@render pick(i.name, `${md(i.date)}に入る${i.minus ? `・おこづかい${yen(i.minus)}を引いた額` : ''}`, (i.approx ? '約' : '') + yen(i.amount), !coverPref.off.has(i.id), () => coverPref.flip('off', i.id))}{/each}
       {#each c.later as l (l.id)}{@render pick(`${m(l.key)}の給料の残り`, '毎月の支払いを引いた後', `約${yen(l.left)}`, coverPref.on.has(l.id), () => coverPref.flip('on', l.id))}{/each}
     </div>
   {/if}
   <div class="hm-end"></div>
 {:else}
-  <div class="hm-now">
-    <div><span>いま</span>{#if t.entered}<b>{yen(line.now)}</b>{:else}<button onclick={() => page = 'money'}>残高を入れる</button>{/if}</div>
-    <div><label><select aria-label="いつまで" value={until} onchange={e => coverPref.setUntil(e.currentTarget.value)}>{#each keyRange(cur, shiftKey(cur, 12)) as k (k)}{@const d = lastDate(k)}<option value={k}>{d ? `${keyDiff(cur, k) >= 11 ? d.slice(0, 4) + '年' : ''}${Number(d.slice(5, 7))}月${Number(d.slice(8, 10))}日の後` : `${parseKey(k).y}年${m(k)}の後`}</option>{/each}</select><i class="hm-cv"></i></label><b role="status">{t.entered ? yen(t.left) : '―'}</b></div>
-  </div>
-  <div class="hm-card">
+  <div class="hm-card gap">
+    <button class="hm-step" onclick={() => page = 'money'}><PlanIcon icon="wallet" bg="#2F8F46" size={32} /><span><b class="big">手元のお金</b></span><b class="big">{t.entered ? yen(line.now) : '残高を入れる'}</b><i class="hm-cv next"></i></button>
     {#each line.steps as x (x.id)}
       <button class="hm-step" class:off={!x.counted} aria-pressed={x.counted} onclick={() => coverPref.flip(x.kind, x.id)}>
         <small>{x.when}</small><PlanIcon icon={x.icon} bg={x.color} size={32} />
@@ -86,6 +89,10 @@
       </button>
     {:else}<p class="hm-msg" style="padding-bottom:40px">支払いはありません</p>{/each}
   </div>
-  <div class="hm-duo"><button onclick={() => page = 'money'}>残高を直す</button><button disabled={!t.entered} onclick={start}>お金を移す</button></div>
+  <div class="hm-card gap">
+    <div class="hm-f"><label for="cv-u">いつまで</label><select id="cv-u" value={until} onchange={e => coverPref.setUntil(e.currentTarget.value)}>{#each keyRange(cur, shiftKey(cur, 12)) as k (k)}{@const d = lastDate(k)}<option value={k}>{d ? `${keyDiff(cur, k) >= 11 ? d.slice(0, 4) + '年' : ''}${Number(d.slice(5, 7))}月${Number(d.slice(8, 10))}日の支払い` : `${parseKey(k).y}年${m(k)}`}</option>{/each}</select></div>
+    {#if t.entered}<button class="hm-l act" onclick={start}><span>お金を移す</span><span></span></button>{/if}
+  </div>
+  <div class="hm-end"></div>
 {/if}
 </Sheet>
