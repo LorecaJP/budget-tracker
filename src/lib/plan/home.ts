@@ -157,10 +157,24 @@ export function chargesOn(inp: HomeInput, card: CardId, month: string): Charge[]
 // start_month / end_month は、払う日の月（end_month の月からは払わない）
 export const subsOf = (inp: HomeInput) => inp.rules.filter(r => r.direction === 'out' && r.active !== false && cardPaid(r.pay_method))
 export function subDates(r: PlanRule, from: string, to: string): string[] {
-  const out: string[] = []
+  const out: string[] = [], first = r.due_date
+  const clamp = (k: string, day: number) => { const p = parseKey(k); return `${k}-${String(Math.min(day, new Date(p.y, p.m, 0).getDate())).padStart(2, '0')}` }
+  const ok = (d: string) => d >= from && d <= to && !(r.start_month && d.slice(0, 7) < r.start_month) && !(r.end_month && d.slice(0, 7) >= r.end_month)
+  if (r.every_days && first) {   // 何日ごと：first から数える
+    const day = 86_400_000, t0 = Date.parse(`${first}T00:00:00Z`), step = r.every_days * day
+    for (let t = t0 + Math.max(0, Math.ceil((Date.parse(`${from}T00:00:00Z`) - t0) / step)) * step; ; t += step) {
+      const d = new Date(t).toISOString().slice(0, 10)
+      if (d > to) return out
+      if (ok(d)) out.push(d)
+    }
+  }
+  if (r.every_months && first) {   // 何か月ごと
+    for (let k = first.slice(0, 7); k <= to.slice(0, 7); k = shiftKey(k, r.every_months)) { const d = clamp(k, Number(first.slice(8))); if (ok(d)) out.push(d) }
+    return out
+  }
   for (let k = from.slice(0, 7); k <= to.slice(0, 7); k = shiftKey(k, 1)) {
-    const p = parseKey(k), d = `${k}-${String(Math.min(r.due_day ?? 1, new Date(p.y, p.m, 0).getDate())).padStart(2, '0')}`
-    if (d >= from && d <= to && !(r.start_month && k < r.start_month) && !(r.end_month && k >= r.end_month)) out.push(d)
+    const d = clamp(k, r.due_day ?? 1)
+    if (ok(d)) out.push(d)
   }
   return out
 }
@@ -175,19 +189,22 @@ export function subItems(inp: HomeInput, key: string): HomeItem[] {
     }
   })).sort((a, b) => cmp(a.date!, b.date!) || cmp(a.name, b.name))
 }
-export interface SubRow { id: string; monthly: boolean; name: string; amount: number; next: string; card: CardId; icon: string; color: number; year: number }   // year＝これから1年で払う額
+// 毎月にならした額と、周期の名前（毎月なら空）
+export const perMonth = (r: PlanRule) => (r.every_days ? Math.round(r.amount * 365 / 12 / r.every_days) : Math.round(r.amount / (r.every_months ?? 1)))
+export const cycleOf = (r: Pick<PlanRule, 'every_days' | 'every_months'>) => (r.every_days ? `${r.every_days}日ごと` : r.every_months ? `${r.every_months}か月ごと` : '')
+export interface SubRow { id: string; cycle: string; per: number; monthly: boolean; name: string; amount: number; next: string; card: CardId; icon: string; color: number; year: number }   // year＝これから1年で払う額
 // 今日から1年の分。毎年・2年ごとのものは、カードで払う特別費から出す（2回入れなくてよいように）
 export function subList(inp: HomeInput): SubRow[] {
   const { today } = inp, y = Number(today.slice(0, 4)), last = `${y + 1}${today.slice(4)}`
   const to = `${last.slice(0, 8)}${String(Number(last.slice(8)) - 1).padStart(2, '0')}`   // ちょうど1年後の日は入れない
   const rows: SubRow[] = subsOf(inp).flatMap(r => {
     const d = subDates(r, today, to)
-    return d.length ? [{ id: r.id, monthly: true, name: r.name, amount: r.amount, next: d[0], card: cardPaid(r.pay_method)!, ...look(r.name, r.icon, r.icon_color), year: r.amount * d.length }] : []
+    return d.length ? [{ id: r.id, cycle: cycleOf(r), per: perMonth(r), monthly: true, name: r.name, amount: r.amount, next: d[0], card: cardPaid(r.pay_method)!, ...look(r.name, r.icon, r.icon_color), year: r.amount * d.length }] : []
   })
   const bigs = occurrences(inp.bigs, y + 3).map(o => o.big).filter(b => (b.repeat ?? 'once') !== 'once' && cardPaid(b.pay_method) && b.actual_amount == null && bigDate(b) >= today)
   for (const name of new Set(bigs.map(b => b.name))) {
     const b = bigs.filter(b => b.name === name).sort((a, b) => cmp(bigDate(a), bigDate(b)))[0], next = bigDate(b)
-    rows.push({ id: b.id, monthly: false, name, amount: b.budget_amount, next, card: cardPaid(b.pay_method)!, ...look(name, b.icon, b.icon_color), year: next <= to ? b.budget_amount : 0 })
+    rows.push({ id: b.id, cycle: '', per: 0, monthly: false, name, amount: b.budget_amount, next, card: cardPaid(b.pay_method)!, ...look(name, b.icon, b.icon_color), year: next <= to ? b.budget_amount : 0 })
   }
   return rows.sort((a, b) => cmp(a.next, b.next) || cmp(a.name, b.name))
 }

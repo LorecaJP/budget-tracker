@@ -449,7 +449,7 @@ export async function listPlanRules(): Promise<PlanRule[]> {
     id: r.id, name: r.name, direction: r.direction ?? 'out', amount: r.amount,
     due_day: r.due_day, due_date: r.due_date, account_id: r.account_id, category_id: r.category_id,
     active: r.active ?? true, sort_order: r.sort_order ?? 0, card_source: r.card_source ?? null,
-    item_group: r.item_group, icon: r.icon, icon_color: r.icon_color, pay_method: r.pay_method, start_month: r.start_month, end_month: r.end_month,
+    item_group: r.item_group, icon: r.icon, icon_color: r.icon_color, pay_method: r.pay_method, start_month: r.start_month, end_month: r.end_month, every_months: r.every_months, every_days: r.every_days,
   }))
 }
 
