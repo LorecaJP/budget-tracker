@@ -33,8 +33,16 @@
   })
   const items = $derived(inp ? homeItems(inp, key) : [])
   const salary = $derived(salaryAccount(accounts))
-  const roleOf = (a: Account): AccountRole => (a.id === salary?.id ? 'salary' : a.role === 'savings' ? 'savings' : 'normal')
-  const ROLE: Record<AccountRole, string> = { salary: '給料が入る', savings: '取り置き', normal: '支払い' }
+  const roleOf = (a: Account): AccountRole => (a.id === salary?.id ? 'salary' : a.role === 'savings' || a.role === 'keep' ? a.role : 'normal')
+  const ROLE: Record<AccountRole, string> = { salary: '給料が入る', savings: '取り置き', normal: '支払い', keep: '貯金（使わない）' }
+  // 本来の貯金は、支払いに使う口座と分けて下に出す
+  const pays = $derived(accounts.filter(a => roleOf(a) !== 'keep')), keeps = $derived(accounts.filter(a => roleOf(a) === 'keep'))
+  let adding = $state(false), name = $state(''), role = $state<'keep' | 'normal'>('keep')
+  const add = () => save(async () => {
+    const r = await upsertAccount({ name: name.trim(), type: 'bank', role, sort_order: Math.max(0, ...accounts.map(a => a.sort_order)) + 1 })
+    if (!r.error) { adding = false; name = '' }
+    return r
+  })
   const moveTo = (id: string) => items.filter(i => i.accountId === id && i.source === 'salary').reduce((s, i) => s + needOf(i), 0)
   const moves = $derived(accounts.filter(a => a.id !== salary?.id).map(a => ({ a, v: moveTo(a.id) })).filter(m => m.v > 0))
   const title = `${parseKey(key).y}年${parseKey(key).m}月度`
@@ -45,13 +53,20 @@
   })
 </script>
 
+{#snippet row(a: Account)}<button class="hm-row" onclick={() => cur = a.id}><PlanIcon icon="doc" bg={a.color || '#5F6670'} size={34} /><span class="t"><b>{a.name}</b><small>{ROLE[roleOf(a)]}</small></span><span class="a">{a.balance == null ? '―' : yen(a.balance)}</span></button>{/snippet}
+
 <div class="hm hm-page">
   <button class="hm-back" onclick={onback}><i></i>その他</button>
   <header class="hm-head"><h1 class="hm-t1">口座</h1></header>
   {#if failed}<p class="hm-msg">読み込めませんでした</p><button class="hm-link" onclick={reload}>もう一度</button>
   {:else if !inp}<p class="hm-msg">読み込み中…</p>
   {:else}
-    <div class="hm-card">{#each accounts as a (a.id)}<button class="hm-row" onclick={() => cur = a.id}><PlanIcon icon="doc" bg={a.color || '#5F6670'} size={34} /><span class="t"><b>{a.name}</b><small>{ROLE[roleOf(a)]}</small></span><span class="a">{a.balance == null ? '―' : yen(a.balance)}</span></button>{/each}</div>
+    <div class="hm-card">{#each pays as a (a.id)}{@render row(a)}{/each}</div>
+    {#if keeps.length}
+      <h2 class="hm-gh"><span>貯金（使わない）</span>{yen(keeps.reduce((s, a) => s + (a.balance ?? 0), 0))}</h2>
+      <div class="hm-card">{#each keeps as a (a.id)}{@render row(a)}{/each}</div>
+    {/if}
+    <div class="hm-card gap"><button class="hm-l act" onclick={() => adding = true}><span>口座を足す</span><span></span></button></div>
     {#if moves.length}
       <h2 class="hm-gh"><span>給料から移す額（{parseKey(key).m}月度）</span>{yen(moves.reduce((s, m) => s + m.v, 0))}</h2>
       <div class="hm-card">{#each moves as m (m.a.id)}<div class="hm-l"><span>{m.a.name}</span><span>{yen(m.v)}</span></div>{/each}</div>
@@ -59,6 +74,17 @@
   {/if}
 </div>
 <Toast text={toast} />
+
+{#if adding}
+  <Sheet title="口座を足す" onclose={() => adding = false}>
+    <div class="hm-card">
+      <div class="hm-f"><label for="ac-nn">名前</label><input id="ac-nn" autocomplete="off" placeholder="銀行の名前" bind:value={name} /></div>
+      <div class="hm-f"><label for="ac-nr">使い方</label><select id="ac-nr" bind:value={role}><option value="keep">{ROLE.keep}</option><option value="normal">{ROLE.normal}</option></select></div>
+    </div>
+    <button class="hm-go" style="margin-top:20px !important" disabled={!name.trim() || busy} onclick={add}>足す</button>
+    <div class="hm-end"></div>
+  </Sheet>
+{/if}
 
 {#if cur}
   {@const a = accounts.find(a => a.id === cur)!}

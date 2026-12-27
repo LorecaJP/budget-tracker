@@ -47,7 +47,7 @@
     { id: 'jcb', name: 'JCBカード', icon: 'card', color: 5, have: months.jcb.map(ym) },
   ])
   // その人の楽天銀行の口座
-  const bankOf = (person: string) => (accounts.find(a => a.name.includes('楽天') && a.name.includes(person)) ?? accounts.find(a => a.type === 'bank'))?.id ?? ''
+  const bankOf = (person: string) => (accounts.find(a => a.name.includes('楽天') && a.name.includes(person)) ?? accounts.find(a => a.type === 'bank' && a.role !== 'keep'))?.id ?? ''
 
   async function choose(e: Event & { currentTarget: HTMLInputElement }) {
     const el = e.currentTarget, file = el.files?.[0]
@@ -133,7 +133,7 @@
       <div class="hm-f"><label for="ld-p">だれ</label><select id="ld-p" bind:value={p.person} onchange={() => p.accountId = bankOf(p.person)}>{#if !p.person}<option value="">選ぶ</option>{/if}<option>ゆうき</option><option>えみ</option></select></div>
       <div class="hm-f"><label for="ld-k">種類</label><select id="ld-k" bind:value={p.kind}><option value="salary">給料</option><option value="bonus">賞与</option></select></div>
       <div class="hm-f"><label for="ld-d">日</label><input id="ld-d" type="date" bind:value={p.date} /></div>
-      <div class="hm-f"><label for="ld-a">入る口座</label><select id="ld-a" bind:value={p.accountId}><option value="">決まっていない</option>{#each accounts as a (a.id)}<option value={a.id}>{a.name}</option>{/each}</select></div>
+      <div class="hm-f"><label for="ld-a">入る口座</label><select id="ld-a" bind:value={p.accountId}><option value="">決まっていない</option>{#each accounts.filter(a => a.role !== 'keep') as a (a.id)}<option value={a.id}>{a.name}</option>{/each}</select></div>
     </div>
     <div class="hm-card gap">
       <div class="hm-f"><label for="ld-g">総支給</label><input id="ld-g" inputmode="numeric" autocomplete="off" value={comma(p.gross)} onchange={e => p.gross = num(e.currentTarget.value)} /><span>円</span></div>
