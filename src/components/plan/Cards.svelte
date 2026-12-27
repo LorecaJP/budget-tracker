@@ -9,11 +9,12 @@
   import PlanIcon from './PlanIcon.svelte'
   import Ring from './Ring.svelte'
   import Sheet from './Sheet.svelte'
+  import Subs from './Subs.svelte'
   import { getMonthStartDay } from '../../lib/month'
   import { deleteInstallment, insertInstallment, insertPlanRule, saveCardMonth, updateRakutenCategoryByMerchant } from '../../lib/db'
   import type { RakutenTx } from '../../lib/types'
   import { billed, billMonth, cardOf, CARD_IDS, CARDS, extraIn, lastMonth, nextBillMonth, restOf, timesOf, usageRange, type CardId, type Installment } from '../../lib/plan/cards'
-  import { bigsOn, cardView, COLORS, ringParts, salaryAccount, type HomeInput, type Part } from '../../lib/plan/home'
+  import { cardView, chargesOn, COLORS, ringParts, salaryAccount, subList, sumOf, type HomeInput, type Part } from '../../lib/plan/home'
   import { keyDiff, keyRange, parseKey, periodOfDate, shiftKey } from '../../lib/plan/allocation'
   import { amtText, comma, num, todayIso, yen } from '../../lib/plan/ui'
 
@@ -31,6 +32,8 @@
   let hi = $state<string | null>(null)
   type S = { t: 'months' } | { t: 'card'; card: CardId } | { t: 'use'; n: number } | { t: 'store'; n: number; store: string } | { t: 'inst'; id: string } | { t: 'add' }
   let sheet = $state<S | null>(null)
+  let subs = $state(false)
+  const perMonth = $derived(inp ? sumOf(subList(inp).filter(s => s.monthly)) : 0)
 
   async function reload() {
     try { const [r, t] = await Promise.all([read.home(), read.rakuten()]); inp = r.inp; txs = t; failed = false }
@@ -130,6 +133,7 @@
     </div>
     {@const box = view === 'grid' ? 'hm-grid' : 'hm-card'}
     <div class={box}>{#each views as v (v.card)}{@render row('card', CARDS[v.card].color, CARDS[v.card].name, md(v.date), amt(v), () => sheet = { t: 'card', card: v.card })}{/each}</div>
+    <div class="hm-card gap"><button class="hm-l" onclick={() => subs = true}><span>サブスク</span><span>毎月 {yen(perMonth)}</span></button></div>
     {#if uses.length}
       <h2 class="hm-gh"><span>使いみち{pick === 'all' && useCards.length === 1 ? `（${CARDS[useCards[0]].short}）` : ''}</span>{yen(uses.reduce((s, u) => s + u.amount, 0))}</h2>
       <div class={box}>{#each [...uses].sort((a, b) => b.amount - a.amount) as u (u.n)}{@render row(u.icon, u.color, u.name, '', yen(u.amount), () => sheet = { t: 'use', n: u.n })}{/each}</div>
@@ -140,6 +144,7 @@
   {/if}
 </div>
 <Toast text={toast} />
+{#if subs && inp}<Subs {inp} {save} {busy} onclose={() => subs = false} />{/if}
 
 {#if sheet && inp}
   {@const s = sheet}
@@ -161,7 +166,7 @@
       {#if !inp.rules.some(x => cardOf(x) === s.card)}<div class="hm-card" class:gap={!fromPdf}><button class="hm-l act" disabled={busy} onclick={() => toHome(s.card)}><span>ホームの毎月の支払いに足す</span><span></span></button></div>{/if}
       <div class="hm-card end gap">{#each prev3 as k (k)}{@const p = cardView(inp, s.card, k)}{@render line(title(k), amt(p))}{/each}</div>
       {#if extraIn(data, s.card, v.month) && billed(data, s.card, v.month) == null}<div class="hm-card end">{@render line('うち分割・リボ', yen(extraIn(data, s.card, v.month)))}</div>{/if}
-      {#if v.approx}{@const on = bigsOn(inp, s.card, v.month)}{#if on.length}<h2 class="hm-gh"><span>うち特別費</span>{yen(on.reduce((t, b) => t + b.amount, 0))}</h2><div class="hm-card end">{#each on as b (b.name + b.date)}{@render line(`${b.name}（${md(b.date)}）`, yen(b.amount))}{/each}</div>{/if}{/if}
+      {#if v.approx}{@const on = chargesOn(inp, s.card, v.month)}{#if on.length}<h2 class="hm-gh"><span>うち決まっている支払い</span>{yen(on.reduce((t, b) => t + b.amount, 0))}</h2><div class="hm-card end">{#each on as b (b.name + b.date)}{@render line(`${b.name}（${md(b.date)}）`, yen(b.amount))}{/each}</div>{/if}{/if}
     {:else if s.t === 'use'}
       {@const u = USES[s.n]}
       <div class="hm-big"><PlanIcon icon={u.icon} bg={COLORS[u.color]} size={76} /><strong>{u.name}</strong><strong class="v">{yen(uses.find(x => x.n === s.n)?.amount ?? 0)}</strong></div>

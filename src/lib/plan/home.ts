@@ -5,7 +5,7 @@ import {
   bigDate, bigPayKey, dueDateIn, keyDiff, monthKey, parseKey, periodOfDate, periodRange, ruleInMonth, shiftKey,
   type AccountLite, type BigPayment, type PlanInput, type PlanRule,
 } from './allocation'
-import { billed, billKey, billMonth, billDate, cardOf, cardPaid, extraIn, known, nextBillMonth, NO_CARDS, type CardData, type CardId } from './cards'
+import { billed, billKey, billMonth, billDate, cardOf, cardPaid, extraIn, known, nextBillMonth, NO_CARDS, usageRange, type CardData, type CardId } from './cards'
 import type { TaxLinks } from './tax'
 
 export type Source = 'salary' | 'savings' | 'bonus' | 'extra'
@@ -64,6 +64,7 @@ const GUESS: [RegExp, string, number][] = [
   [/任意保険|自動車保険/, 'car', 3], [/保険/, 'shield', 3], [/携帯|iPhone|スマホ/i, 'phone', 11], [/wi-?fi|ネット/i, 'wifi', 6],
   [/定期|交通|電車/, 'train', 4], [/JCB/i, 'card', 5], [/カード/, 'card', 0], [/えみおこづかい/, 'wallet', 8], [/おこづかい/, 'wallet', 7],
   [/健康|病院|歯/, 'heart', 8], [/ふるさと/, 'gift', 1], [/税/, 'doc', 10], [/車検|車|タイヤ/, 'car', 6], [/PlayStation|Nintendo|ゲーム/i, 'game', 6],
+  [/iCloud|クラウド/i, 'cloud', 5], [/YouTube|Hulu|Netflix|動画/i, 'tv', 0], [/Claude|ChatGPT/i, 'pc', 1], [/アシェット/, 'box', 7],
   [/Amazon/i, 'box', 1], [/Microsoft|パソコン/i, 'pc', 5], [/更新/, 'key', 2], [/旅/, 'plane', 5], [/誕生|プレゼント/, 'gift', 8],
   [/美容|髪/, 'cut', 8], [/日用品|買い物/, 'bag', 4], [/交際/, 'baby', 1], [/食/, 'food', 1],
 ]
@@ -117,13 +118,48 @@ function viaOf(inp: HomeInput, b: BigPayment): { card: CardId; month: string; ke
   return cardRule(inp, card, key) ? { card, month, key } : null   // 毎月の支払いにカードの行が無い月は、足す先が無いので特別費のまま数える
 }
 // その請求に足す特別費。「今日までに使った額」を入れた日までに払ったものは、もうその中に入っている
-export function bigsOn(inp: HomeInput, card: CardId, month: string): { name: string; date: string; amount: number }[] {
-  const used = inp.cards?.months.find(x => x.card === card && x.month === month)
+function bigsOn(inp: HomeInput, card: CardId, month: string): Charge[] {
   return occurrences(inp.bigs, parseKey(month).y).flatMap(({ big: b }) => {
     const v = viaOf(inp, b), date = bigDate(b), amount = b.actual_amount ?? b.budget_amount
-    if (v?.card !== card || v.month !== month || !amount || (used?.used != null && used.used_date && date <= used.used_date)) return []
+    if (v?.card !== card || v.month !== month || !amount) return []
     return [{ name: b.name, date, amount }]
-  }).sort((a, b) => cmp(a.date, b.date))
+  })
+}
+// その請求に入ると分かっている支払い：カードで払う特別費とサブスク。「今日までに使った額」を入れた日までの分は、もうその中に入っている
+export interface Charge { name: string; date: string; amount: number }
+export function chargesOn(inp: HomeInput, card: CardId, month: string): Charge[] {
+  const used = inp.cards?.months.find(x => x.card === card && x.month === month), r = usageRange(card, month)
+  const subs = subsOf(inp).filter(s => cardPaid(s.pay_method) === card && s.amount).flatMap(s => subDates(s, r.start, r.end).map(date => ({ name: s.name, date, amount: s.amount })))
+  return [...bigsOn(inp, card, month), ...subs].filter(c => !(used?.used != null && used.used_date && c.date <= used.used_date)).sort((a, b) => cmp(a.date, b.date))
+}
+
+// ---------- サブスク（毎月カードで払うもの） ----------
+// scheduled_payments の行で、払い方がカードのもの。ホームの毎月の支払いには出さず、カードの請求に足して数える。
+// start_month / end_month は、払う日の月（end_month の月からは払わない）
+export const subsOf = (inp: HomeInput) => inp.rules.filter(r => r.direction === 'out' && r.active !== false && cardPaid(r.pay_method))
+export function subDates(r: PlanRule, from: string, to: string): string[] {
+  const out: string[] = []
+  for (let k = from.slice(0, 7); k <= to.slice(0, 7); k = shiftKey(k, 1)) {
+    const p = parseKey(k), d = `${k}-${String(Math.min(r.due_day ?? 1, new Date(p.y, p.m, 0).getDate())).padStart(2, '0')}`
+    if (d >= from && d <= to && !(r.start_month && k < r.start_month) && !(r.end_month && k >= r.end_month)) out.push(d)
+  }
+  return out
+}
+export interface SubRow { id: string; monthly: boolean; name: string; amount: number; next: string; card: CardId; icon: string; color: number; year: number }   // year＝これから1年で払う額
+// 今日から1年の分。毎年・2年ごとのものは、カードで払う特別費から出す（2回入れなくてよいように）
+export function subList(inp: HomeInput): SubRow[] {
+  const { today } = inp, y = Number(today.slice(0, 4)), last = `${y + 1}${today.slice(4)}`
+  const to = `${last.slice(0, 8)}${String(Number(last.slice(8)) - 1).padStart(2, '0')}`   // ちょうど1年後の日は入れない
+  const rows: SubRow[] = subsOf(inp).flatMap(r => {
+    const d = subDates(r, today, to)
+    return d.length ? [{ id: r.id, monthly: true, name: r.name, amount: r.amount, next: d[0], card: cardPaid(r.pay_method)!, ...look(r.name, r.icon, r.icon_color), year: r.amount * d.length }] : []
+  })
+  const bigs = occurrences(inp.bigs, y + 3).map(o => o.big).filter(b => (b.repeat ?? 'once') !== 'once' && cardPaid(b.pay_method) && b.actual_amount == null && bigDate(b) >= today)
+  for (const name of new Set(bigs.map(b => b.name))) {
+    const b = bigs.filter(b => b.name === name).sort((a, b) => cmp(bigDate(a), bigDate(b)))[0], next = bigDate(b)
+    rows.push({ id: b.id, monthly: false, name, amount: b.budget_amount, next, card: cardPaid(b.pay_method)!, ...look(name, b.icon, b.icon_color), year: next <= to ? b.budget_amount : 0 })
+  }
+  return rows.sort((a, b) => cmp(a.next, b.next) || cmp(a.name, b.name))
 }
 
 // カードの、その月度の請求。決まった額（明細・手入力）が無ければ approx。
@@ -132,11 +168,11 @@ export interface CardView { card: CardId; month: string; date: string; amount: n
 export function cardView(inp: HomeInput, card: CardId, key: string): CardView {
   const d = inp.cards ?? { ...NO_CARDS, totals: (inp.cardTotals ?? []).map(t => ({ ...t, card: 'rakuten' as const })) }
   const month = billMonth(card, key, inp.startDay)
-  const rule = cardRule(inp, card, key), bigs = sumOf(bigsOn(inp, card, month))
+  const rule = cardRule(inp, card, key), fixed = sumOf(chargesOn(inp, card, month))
   const line = rule ? inp.lines.find(l => l.period_month === key && l.payment_id === rule.id) : undefined
   const sure = line?.actual ?? billed(d, card, month)
-  const own = line?.planned ?? (rule?.amount ? rule.amount + extraIn(d, card, month) + bigs : null)   // 自分で入れた目安
-  return { card, month, date: billDate(card, key, inp.startDay), amount: sure ?? own ?? ((known(d, card, month) ?? 0) + bigs || null), approx: sure == null, least: sure == null && own == null, rule }
+  const own = line?.planned ?? (rule?.amount ? rule.amount + extraIn(d, card, month) + fixed : null)   // 自分で入れた目安
+  return { card, month, date: billDate(card, key, inp.startDay), amount: sure ?? own ?? ((known(d, card, month) ?? 0) + fixed || null), approx: sure == null, least: sure == null && own == null, rule }
 }
 
 // その月度に数えるもの。カードで払う特別費は、カードの請求の方に入っているので出さない
@@ -147,7 +183,7 @@ function allItems(inp: HomeInput, key: string): HomeItem[] {
   const { startDay, today } = inp
   const items: HomeItem[] = []
   for (const r of inp.rules) {
-    if (r.direction !== 'out' || !ruleInMonth(r, key, startDay)) continue
+    if (r.direction !== 'out' || cardPaid(r.pay_method) || !ruleInMonth(r, key, startDay)) continue   // サブスクはカードの請求の中
     const line = inp.lines.find(l => l.period_month === key && l.kind === 'payment' && l.payment_id === r.id)
     const c = cardOf(r), cv = c ? cardView(inp, c, key) : null, card = cv?.rule === r ? cv : null
     const date = r.due_day ? dueDateIn(key, r.due_day, startDay, 'out').date : r.due_date ?? null

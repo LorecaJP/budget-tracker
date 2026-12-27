@@ -23,7 +23,7 @@
   import { billMonth, cardOf, CARD_IDS, CARDS } from '../../lib/plan/cards'
   import { amtText } from '../../lib/plan/ui'
   import {
-    byAccount, COLORS, GROUPS, guessIcon, homeItems, needOf, nextBonusMonth, parseQuick, potsOf, RING, ringOf, SOURCES, sourcesIn, specialItems, sumOf, bigsOn,
+    byAccount, COLORS, GROUPS, guessIcon, homeItems, needOf, nextBonusMonth, parseQuick, potsOf, RING, ringOf, SOURCES, sourcesIn, specialItems, sumOf, chargesOn,
     type Group, type HomeInput, type HomeItem, type Source,
   } from '../../lib/plan/home'
   import type { Account } from '../../lib/types'
@@ -509,8 +509,8 @@
         {#if it.via}<div class="hm-l"><span>引き落とし</span><span>{ymd(it.via.date)}</span></div>{/if}
       </div>
       {#if it.card && inp && it.approx}
-        {@const on = bigsOn(inp, it.card, billMonth(it.card, it.key, startDay))}
-        {#if on.length}<h2 class="hm-gh"><span>うち特別費</span>{yen(sumOf(on))}</h2><div class="hm-card">{#each on as b (b.name + b.date)}<div class="hm-l"><span>{b.name}<small>{ymd(b.date)}</small></span><span>{yen(b.amount)}</span></div>{/each}</div>{/if}
+        {@const on = chargesOn(inp, it.card, billMonth(it.card, it.key, startDay))}
+        {#if on.length}<h2 class="hm-gh"><span>うち決まっている支払い</span>{yen(sumOf(on))}</h2><div class="hm-card">{#each on as b (b.name + b.date)}<div class="hm-l"><span>{b.name}<small>{ymd(b.date)}</small></span><span>{yen(b.amount)}</span></div>{/each}</div>{/if}
       {/if}
       {#if !it.via}<div class="hm-card gap">
         {#each sourcesIn(potKey) as s (s.id)}
