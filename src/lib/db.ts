@@ -4,7 +4,20 @@ import type { Repeat, AccountRole } from './types'
 import {
   netIncomes, type PlanInput, type PlanLine, type FundUse, type PlanRule, type BigPayment, type TxLite,
 } from './plan/allocation'
-import type { HomeInput, PotAmount } from './plan/home'
+import { withTaxItems, type HomeInput, type PotAmount } from './plan/home'
+import type { CardData, CardId, CardMonth, Installment } from './plan/cards'
+import { linksOf, type PayMonth, type TaxData, type TaxInput } from './plan/tax'
+
+// 全部の行を読む（Supabase は1回に1000行までしか返さないため、続きも読む）
+async function fetchAll<T>(table: string, columns = '*'): Promise<{ data: T[]; error: unknown }> {
+  const out: T[] = []
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from(table).select(columns).order('id').range(from, from + 999)
+    if (error) return { data: out, error }
+    out.push(...(data as T[]))
+    if (data.length < 1000) return { data: out, error: null }
+  }
+}
 
 // ---------- 取得 ----------
 export async function listAccounts(includeArchived = false): Promise<Account[]> {
@@ -191,6 +204,7 @@ export interface SpecialExpense {
   due_day?: number | null; repeat?: Repeat; monthly_amount?: number | null
   saved_opening?: number; account_id?: string | null; created_at?: string
   icon?: string | null; icon_color?: number | null; pay_method?: string | null   // home.sql
+  tax_key?: string | null   // pages.sql
 }
 export async function listSpecialExpenses(year: number): Promise<SpecialExpense[]> {
   const { data } = await supabase.from('special_expenses').select('*')
@@ -233,20 +247,21 @@ export async function saveSettings(s: Partial<AppSettings>, userId: string) {
 // ---------- 扶養トラッカー（えみ）----------
 // 設定は settings テーブルに相乗り（emi_hourly_wage / emi_year_cap）。
 // 列が未追加でも動くよう、取得はエラー時に既定値へフォールバックする。
-export interface FuyouConfig { hourly_wage: number; year_cap: number }
-const FUYOU_DEFAULT: FuyouConfig = { hourly_wage: 1180, year_cap: 1030000 }   // 時給1,180円 / 103万円（夫の会社の扶養手当の条件）
+export interface FuyouConfig { hourly_wage: number; year_cap: number; month_hours: number }
+const FUYOU_DEFAULT: FuyouConfig = { hourly_wage: 1180, year_cap: 1230000, month_hours: 82 }   // 時給1,180円 / 123万円（会社の扶養手当の条件。2026年に103万円から変更）/ 月82時間（週約19時間）
 
 export async function getFuyouConfig(): Promise<FuyouConfig> {
-  const { data, error } = await supabase.from('settings').select('emi_hourly_wage, emi_year_cap').limit(1).maybeSingle()
+  const { data, error } = await supabase.from('settings').select('emi_hourly_wage, emi_year_cap, emi_month_hours').limit(1).maybeSingle()
   if (error || !data) return { ...FUYOU_DEFAULT }
-  const d = data as { emi_hourly_wage: number | null; emi_year_cap: number | null }
+  const d = data as { emi_hourly_wage: number | null; emi_year_cap: number | null; emi_month_hours: number | null }
   return {
     hourly_wage: d.emi_hourly_wage ?? FUYOU_DEFAULT.hourly_wage,
     year_cap: d.emi_year_cap ?? FUYOU_DEFAULT.year_cap,
+    month_hours: d.emi_month_hours ?? FUYOU_DEFAULT.month_hours,
   }
 }
 export async function saveFuyouConfig(c: FuyouConfig, userId: string) {
-  const payload = { emi_hourly_wage: Math.round(c.hourly_wage), emi_year_cap: Math.round(c.year_cap) }
+  const payload = { emi_hourly_wage: Math.round(c.hourly_wage), emi_year_cap: Math.round(c.year_cap), emi_month_hours: Math.round(c.month_hours) }
   const { data } = await supabase.from('settings').select('user_id').limit(1).maybeSingle()
   if (data) return supabase.from('settings').update(payload).eq('user_id', (data as { user_id: string }).user_id)
   return supabase.from('settings').insert({ ...payload, user_id: userId })
@@ -355,10 +370,8 @@ export interface RakutenItemInput {
   use_date: string; merchant: string; amount: number; person: string; category: string
 }
 export async function listRakutenTx(): Promise<RakutenTx[]> {
-  const { data, error } = await supabase.from('rakuten_transactions').select('*')
-    .order('use_date', { ascending: false })
-  if (error || !data) return []
-  return data as RakutenTx[]
+  const { data } = await fetchAll<RakutenTx>('rakuten_transactions')   // 表が無ければ空
+  return data.sort((a, b) => (a.use_date < b.use_date ? 1 : a.use_date > b.use_date ? -1 : 0))
 }
 // 請求月(statement_month)単位で置き換え（再取込で重複しない）。
 // 既定では手直し済みの店カテゴリを引き継ぐ。recategorize=true なら引き継がず、
@@ -366,15 +379,21 @@ export async function listRakutenTx(): Promise<RakutenTx[]> {
 export async function replaceRakutenStatement(statementMonth: string, items: RakutenItemInput[], recategorize = false) {
   const map = new Map<string, string>()
   if (!recategorize) {
-    const { data: ex } = await supabase.from('rakuten_transactions').select('merchant, category')
-    for (const r of (ex ?? []) as { merchant: string; category: string }[]) map.set(r.merchant, r.category)
+    const { data: ex } = await fetchAll<{ merchant: string; category: string }>('rakuten_transactions', 'id, merchant, category')
+    for (const r of ex) map.set(r.merchant, r.category)
   }
-  await supabase.from('rakuten_transactions').delete().eq('statement_month', statementMonth)
+  // 先に新しい分を入れてから前の分を消す（途中で失敗しても明細が無くならないように）
+  const old = await supabase.from('rakuten_transactions').select('id').eq('statement_month', statementMonth)
+  if (old.error) return old
   const rows = items.map(it => ({
     use_date: it.use_date, merchant: it.merchant, amount: it.amount, person: it.person,
     category: map.get(it.merchant) ?? it.category, statement_month: statementMonth,
   }))
-  return supabase.from('rakuten_transactions').insert(rows)
+  const ins = await supabase.from('rakuten_transactions').insert(rows)
+  if (ins.error) return ins
+  const ids = (old.data as { id: string }[]).map(r => r.id)
+  for (let i = 0; i < ids.length; i += 100) { const r = await supabase.from('rakuten_transactions').delete().in('id', ids.slice(i, i + 100)); if (r.error) return r }
+  return ins
 }
 // 店名でカテゴリを一括変更（手直し）。
 export async function updateRakutenCategoryByMerchant(merchant: string, category: string) {
@@ -402,13 +421,14 @@ export async function exportAllData(): Promise<Record<string, unknown>> {
     'settings', 'accounts', 'categories', 'budgets', 'recurring_rules',
     'transactions', 'special_expenses', 'scheduled_payments', 'payslip_details',
     'rakuten_transactions', 'shifts', 'fuyou_overrides', 'plan_lines', 'fund_uses', 'plan_pots',
+    'household_members', 'card_months', 'card_installments', 'tax_inputs',
   ]
   const out: Record<string, unknown> = { app: 'yutori', schema: 1, exported_at: new Date().toISOString() }
   const errors: Record<string, string> = {}
   for (const t of tables) {
-    const { data, error } = await supabase.from(t).select('*')
+    const { data, error } = ['settings', 'household_members'].includes(t) ? await supabase.from(t).select('*') : await fetchAll(t)
     out[t] = data ?? []
-    if (error) errors[t] = error.message
+    if (error) errors[t] = (error as { message?: string }).message ?? String(error)
   }
   if (Object.keys(errors).length) out._errors = errors
   return out
@@ -438,7 +458,7 @@ export async function listBigPayments(): Promise<BigPayment[]> {
     budget_amount: b.budget_amount, actual_amount: b.actual_amount, is_reserved: b.is_reserved,
     monthly_amount: b.monthly_amount ?? null, saved_opening: b.saved_opening ?? 0,
     account_id: b.account_id ?? null, repeat: b.repeat ?? 'once', created_at: b.created_at,
-    icon: b.icon, icon_color: b.icon_color, pay_method: b.pay_method,
+    icon: b.icon, icon_color: b.icon_color, pay_method: b.pay_method, tax_key: b.tax_key,
   }))
 }
 
@@ -488,14 +508,14 @@ export async function loadPlanInput(startDay: number, today: string): Promise<Pl
     supabase.from('accounts').select('*'),
     supabase.from('categories').select('id,name'),
     supabase.from('transactions').select('date,type,amount,category_id,person,source').eq('source', 'ocr'),
-    supabase.from('rakuten_transactions').select('statement_month,amount'),
+    fetchAll<{ statement_month: string; amount: number }>('rakuten_transactions', 'id,statement_month,amount'),
   ])
   const names = new Map(((catsRes.data ?? []) as { id: string; name: string }[]).map(c => [c.id, c.name]))
   const incomeActuals = netIncomes((txRes.data ?? []) as TxLite[], startDay, c => (c && names.get(c)) || 'その他の収入')
   const accounts = ((accountsRes.data ?? []) as Account[]).map(a => ({ id: a.id, name: a.name, role: a.role ?? 'normal' }))
   // 楽天カードの請求月ごとの合計（表が無くても空）
   const cardMap = new Map<string, number>()
-  for (const r of (cardRes.data ?? []) as { statement_month: string; amount: number }[]) cardMap.set(r.statement_month, (cardMap.get(r.statement_month) ?? 0) + r.amount)
+  for (const r of cardRes.data) cardMap.set(r.statement_month, (cardMap.get(r.statement_month) ?? 0) + r.amount)
   const cardTotals = [...cardMap.entries()].map(([month, amount]) => ({ month, amount }))
   return { startDay, today, rules, bigs, lines, funds, incomeActuals, accounts, cardTotals }
 }
@@ -503,16 +523,18 @@ export async function loadPlanInput(startDay: number, today: string): Promise<Pl
 // ---------- 新しいホーム（home.sql） ----------
 // 計算に要るものをまとめて読む。plan_pots や列が未適用でも動く（空になるだけ）
 export async function loadHomeInput(startDay: number, today: string): Promise<{ inp: HomeInput; accounts: Account[] }> {
-  const [plan, accounts, cats, pots, alive] = await Promise.all([
-    loadPlanInput(startDay, today), listAccounts(), listCategories(true), supabase.from('plan_pots').select('*'),
+  const [plan, accounts, cats, pots, extra, tax, alive] = await Promise.all([
+    loadPlanInput(startDay, today), listAccounts(), listCategories(true), supabase.from('plan_pots').select('*'), loadCardExtras(), loadTaxData(),
     supabase.from('scheduled_payments').select('id').limit(1),
   ])
   if (alive.error) throw alive.error   // 通信できない時に「0円」と見せない（ほかの取得は失敗すると空になるため）
   const s = accounts.find(a => a.role === 'savings')
+  const links = linksOf(tax, today)
   return {
     accounts,
     inp: {
-      ...plan,
+      ...plan, bigs: withTaxItems(plan.bigs, links), links,
+      cards: { totals: (plan.cardTotals ?? []).map(t => ({ ...t, card: 'rakuten' as const })), ...extra },
       divisions: Object.fromEntries(cats.map(c => [c.id, c.division])),
       pots: (pots.data ?? []) as PotAmount[],
       savings: s && s.balance != null ? { accountId: s.id, balance: s.balance, date: s.balance_date ?? null } : null,
@@ -568,4 +590,105 @@ export async function savePot(month: string, source: PotAmount['source'], amount
 export async function setSavingsAccount(id: string) {
   const r = await supabase.from('accounts').update({ role: 'normal' }).eq('role', 'savings').neq('id', id)
   return r.error ? r : setAccountRole(id, 'savings')
+}
+
+// ---------- カード（pages.sql） ----------
+async function loadCardExtras(): Promise<Pick<CardData, 'months' | 'installments'>> {
+  const [m, i] = await Promise.all([supabase.from('card_months').select('*'), supabase.from('card_installments').select('*').order('created_at')])
+  return { months: (m.data ?? []) as CardMonth[], installments: (i.data ?? []) as Installment[] }
+}
+export async function saveCardMonth(card: CardId, month: string, patch: Partial<Pick<CardMonth, 'used' | 'used_date' | 'billed'>>) {
+  const { data: found, error } = await supabase.from('card_months').select('id').eq('card', card).eq('month', month).limit(1)
+  if (error) return { error }
+  if (found.length) return supabase.from('card_months').update(patch).eq('id', found[0].id)
+  return supabase.from('card_months').insert({ card, month, ...patch })
+}
+export async function insertInstallment(x: Omit<Installment, 'id'>) { return supabase.from('card_installments').insert(x) }
+export async function deleteInstallment(id: string) { return supabase.from('card_installments').delete().eq('id', id) }
+
+// ---------- 税金（pages.sql） ----------
+// 給与明細（source='ocr' の取引）を、人・月ごとにまとめる。えみの明細は控除の合計しか無く、中身は所得税
+export async function loadTaxData(): Promise<TaxData> {
+  const [cats, txs, det, inputs] = await Promise.all([
+    listCategories(true),
+    supabase.from('transactions').select('date,type,amount,category_id,person').eq('source', 'ocr'),
+    supabase.from('payslip_details').select('person,pay_date,commute'),
+    supabase.from('tax_inputs').select('*'),
+  ])
+  const name = new Map(cats.map(c => [c.id, c.name]))
+  const months = { ゆうき: new Map<string, PayMonth>(), えみ: new Map<string, PayMonth>() }
+  for (const t of (txs.data ?? []) as { date: string; type: string; amount: number; category_id: string | null; person: string | null }[]) {
+    const by = months[t.person as 'ゆうき' | 'えみ']; if (!by) continue
+    const month = t.date.slice(0, 7), n = (t.category_id && name.get(t.category_id)) || ''
+    const p = by.get(month) ?? { month, salary: 0, bonus: 0, commute: null, si: 0, tax: 0, resident: 0 }
+    if (t.type === 'income') { if (/ボーナス|賞与/.test(n)) p.bonus += t.amount; else if (/給料/.test(n)) p.salary += t.amount }
+    else if (/住民税/.test(n)) p.resident += t.amount
+    else if (/所得税/.test(n) || t.person === 'えみ') p.tax += t.amount
+    else p.si += t.amount
+    by.set(month, p)
+  }
+  for (const d of (det.data ?? []) as { person: string; pay_date: string; commute: number | null }[]) {
+    const p = months[d.person as 'ゆうき' | 'えみ']?.get(d.pay_date.slice(0, 7))
+    if (p && d.commute != null) p.commute = (p.commute ?? 0) + d.commute
+  }
+  return { yuuki: [...months.ゆうき.values()], emi: [...months.えみ.values()], inputs: (inputs.data ?? []) as TaxInput[] }
+}
+export async function saveTaxInput(year: number, kind: TaxInput['kind'], patch: Partial<Pick<TaxInput, 'low' | 'normal' | 'high' | 'actual' | 'none'>>) {
+  const { data: found, error } = await supabase.from('tax_inputs').select('id').eq('year', year).eq('kind', kind).limit(1)
+  if (error) return { error }
+  if (found.length) return supabase.from('tax_inputs').update(patch).eq('id', found[0].id)
+  return supabase.from('tax_inputs').insert({ year, kind, ...patch })
+}
+
+// ---------- 給与明細の登録（新しい「明細を読み込む」） ----------
+// 新しい分をまとめて入れてから前の分を消す（途中で失敗しても明細が無くならないように）
+export interface PayslipSave {
+  person: string; payDate: string; kind: 'salary' | 'bonus'; gross: number
+  deductions: { label: string; amount: number }[]; commute: number | null; workMinutes: number | null; memo: string; accountId: string | null
+}
+export async function savePayslip(p: PayslipSave, userId: string): Promise<{ error: unknown }> {
+  const marker = `#ps:${p.person}:${p.payDate}:${p.kind}`
+  const old = await supabase.from('transactions').select('id,memo').eq('date', p.payDate).eq('source', 'ocr').eq('person', p.person)
+  if (old.error) return old
+  const cats = await listCategories(true)
+  if (!cats.length) return { error: new Error('カテゴリを読めません') }
+  const idOf = async (name: string, division: Division) => cats.find(c => c.name === name)?.id ?? (await ensureCategory(name, division, userId))?.id ?? null
+  const common = { date: p.payDate, account_id: p.accountId, person: p.person, source: 'ocr', to_account_id: null }
+  const rows = [{ ...common, type: 'income', amount: p.gross, category_id: await idOf(p.kind === 'bonus' ? 'ボーナス' : `${p.person}給料`, 'income'), memo: `${p.memo} ${marker}`.trim() }]
+  for (const d of p.deductions) if (d.amount) {
+    // マイナスの控除＝戻ったお金なので、収入として入れる
+    rows.push({ ...common, type: d.amount > 0 ? 'expense' : 'income', amount: Math.abs(d.amount), category_id: d.amount > 0 ? await idOf(d.label, 'tax') : null, memo: `${d.label} ${marker}` })
+  }
+  const ins = await supabase.from('transactions').insert(rows)
+  if (ins.error) return ins
+  const ids = (old.data as { id: string; memo: string | null }[]).filter(t => (t.memo ?? '').includes(marker) || !(t.memo ?? '').includes('#ps:')).map(t => t.id)
+  if (ids.length) { const r = await supabase.from('transactions').delete().in('id', ids); if (r.error) return r }
+  if (p.kind === 'salary') return upsertPayslipDetail({ person: p.person, pay_date: p.payDate, gross: p.gross, taxable: null, commute: p.commute, work_minutes: p.workMinutes })
+  return { error: null }
+}
+// 読み込んだ給与明細の日（人ごと・新しい順）
+export async function listPayslipDates(): Promise<{ person: string; date: string }[]> {
+  const { data, error } = await supabase.from('transactions').select('date,person').eq('source', 'ocr').eq('type', 'income').order('date', { ascending: false })
+  if (error) throw error
+  const seen = new Set<string>()
+  return (data as { person: string | null; date: string }[]).sort((a, b) => (a.date < b.date ? 1 : -1)).flatMap(t => {
+    const k = `${t.person}|${t.date}`; if (!t.person || seen.has(k)) return []
+    seen.add(k); return [{ person: t.person, date: t.date }]
+  })
+}
+
+// ---------- 扶養（新しい画面） ----------
+export async function loadFuyou(): Promise<{ data: import('./plan/fuyou').FuyouData; cfg: FuyouConfig }> {
+  const [cfg, cats, det, overrides, shifts] = await Promise.all([
+    getFuyouConfig(), listCategories(true), supabase.from('payslip_details').select('pay_date,commute,work_minutes').eq('person', 'えみ'),
+    listFuyouOverrides(), listShifts('2020-01-01', '2100-01-01'),
+  ])
+  const cat = cats.find(c => c.name === 'えみ給料')
+  const pays = cat ? await supabase.from('transactions').select('date,amount').eq('type', 'income').eq('category_id', cat.id) : { data: [], error: null }
+  if (pays.error) throw pays.error
+  if (!cats.length) throw new Error('読み込めません')
+  return { cfg, data: {
+    pays: (pays.data as { date: string; amount: number }[]).map(t => ({ date: t.date, gross: t.amount })),
+    details: (det.data ?? []) as { pay_date: string; commute: number | null; work_minutes: number | null }[], overrides, shifts,
+  } }
 }

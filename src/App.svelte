@@ -6,7 +6,11 @@
   import Auth from './components/Auth.svelte'
   import Home from './components/Home.svelte'
   import HomeMonth from './components/plan/HomeMonth.svelte'
-  import PlanBig from './components/plan/PlanBig.svelte'
+  import Cards from './components/plan/Cards.svelte'
+  import Fuyou from './components/plan/Fuyou.svelte'
+  import Etc from './components/plan/Etc.svelte'
+  import Prefs from './components/plan/Prefs.svelte'
+  import PlanIcon from './components/plan/PlanIcon.svelte'
   import Transactions from './components/Transactions.svelte'
   import Reports from './components/Reports.svelte'
   import Prepare from './components/Prepare.svelte'
@@ -14,11 +18,11 @@
   import Settings from './components/Settings.svelte'
   import AddTransaction from './components/AddTransaction.svelte'
 
-  type Tab = 'home' | 'tx' | 'reports' | 'prepare' | 'fuyou' | 'settings'
+  type Tab = 'home' | 'tx' | 'reports' | 'prepare' | 'fuyou' | 'settings' | 'special' | 'card' | 'etc'
   let tab = $state<Tab>('home')
   let showAdd = $state(false)
-  // 作り替え§12 ②：設定で「新しい画面を試す」をオンにすると、ホームが新しいホーム（HomeMonth）になる（localStorage・端末ごと）
-  const newUi = (() => { try { return localStorage.getItem('yutori_new_ui') === '1' } catch { return false } })()
+  // 新しい画面が標準。設定の「古い画面に戻す」で '0' になる（localStorage・端末ごと）
+  const newUi = (() => { try { return localStorage.getItem('yutori_new_ui') !== '0' } catch { return true } })()
   let key = $state(0)
   let booted = $state(false)
   let ready = $state(false)
@@ -50,12 +54,17 @@
 
   const TAB_LABELS: Record<Tab, string> = {
     home: 'ホーム', tx: '取引', reports: 'ふりかえり', prepare: 'そなえ', fuyou: '扶養', settings: '設定',
+    special: '特別費', card: 'カード', etc: 'その他',
   }
   // 表示タブを人別に出し分け（えみ＝扶養トップ＋楽天など複雑なタブを隠したシンプル表示）。
   const TABS_FULL: Tab[] = ['home', 'tx', 'reports', 'prepare', 'fuyou', 'settings']
+  const TABS_NEW: Tab[] = ['home', 'special', 'card', 'fuyou', 'etc']
+  const NEW_ICON: Partial<Record<Tab, string>> = { home: 'cal', special: 'star', card: 'card', fuyou: 'clock', etc: 'more' }
+  const isEmi = $derived(membership?.person === 'えみ')
   const TABS_EMI: Tab[] = ['fuyou', 'home', 'tx', 'settings']
-  // 新しい画面では、えみは扶養と設定だけ（収入・カードは見せない）
-  const tabIds = $derived(membership?.person === 'えみ' ? (newUi ? (['fuyou', 'settings'] as Tab[]) : TABS_EMI) : TABS_FULL)
+  // 新しい画面では、えみは扶養と「その他」（設定だけ）。収入・カード・口座・税金は見せない
+  const tabIds = $derived(newUi ? (isEmi ? (['fuyou', 'etc'] as Tab[]) : TABS_NEW) : isEmi ? TABS_EMI : TABS_FULL)
+  let again = $state(0)   // 同じタブをもう一度押したら、最初の画面に戻す
 </script>
 
 {#snippet tabIcon(id: Tab)}
@@ -84,18 +93,22 @@
       {#if !ready}
         <p class="boot">読み込み中…</p>
       {:else}
-        {#key key}
-          {#if tab === 'home'}{#if newUi}<HomeMonth />{:else}<Home />{/if}
+        {#key key + again}
+          {#if newUi}
+            {#if tab === 'fuyou'}<Fuyou />
+            {:else if tab === 'etc'}{#if isEmi}<Prefs emi />{:else}<Etc />{/if}
+            {:else if !isEmi}{#if tab === 'special'}<HomeMonth page="special" />{:else if tab === 'card'}<Cards />{:else}<HomeMonth />{/if}{/if}
+          {:else if tab === 'home'}<Home />
           {:else if tab === 'tx'}<Transactions />
           {:else if tab === 'reports'}<Reports />
-          {:else if tab === 'prepare'}{#if newUi}<PlanBig />{:else}<Prepare />{/if}
+          {:else if tab === 'prepare'}<Prepare />
           {:else if tab === 'fuyou'}<FuyouTracker />
           {:else if tab === 'settings'}<Settings />{/if}
         {/key}
       {/if}
     </main>
 
-    {#if ready && ((tab === 'home' && !newUi) || tab === 'tx')}
+    {#if ready && !newUi && (tab === 'home' || tab === 'tx')}
       <button class="fab" onclick={() => showAdd = true}>
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>入力
       </button>
@@ -103,9 +116,9 @@
 
     <nav class="tabbar" class:ios={newUi}>
       {#each tabIds as id}
-        <button class="tab {tab === id ? 'active' : ''}" onclick={() => tab = id}>
-          {@render tabIcon(id)}
-          <span class="tab-label">{newUi && id === 'prepare' ? '特別費' : TAB_LABELS[id]}</span>
+        <button class="tab {tab === id ? 'active' : ''}" onclick={() => { if (tab === id) again++; tab = id }}>
+          {#if newUi}<span class="tab-ic"><PlanIcon icon={NEW_ICON[id] ?? 'star'} size={26} /></span>{:else}{@render tabIcon(id)}{/if}
+          <span class="tab-label">{TAB_LABELS[id]}</span>
         </button>
       {/each}
     </nav>

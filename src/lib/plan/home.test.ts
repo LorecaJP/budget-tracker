@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { BigPayment, PlanLine, PlanRule } from './allocation'
-import { byAccount, bonusMonth, homeItems, occurrences, parseQuick, potsOf, ringOf, RING, type HomeInput } from './home'
+import { byAccount, bonusMonth, homeItems, occurrences, parseQuick, potsOf, ringOf, RING, salaryOf, withTaxItems, type HomeInput } from './home'
 
 const rule = (id: string, o: Partial<PlanRule> = {}): PlanRule => ({ id, name: id, direction: 'out', amount: 1000, due_day: 27, account_id: null, category_id: null, ...o })
 const big = (id: string, o: Partial<BigPayment> = {}): BigPayment => ({ id, name: id, year: 2027, planned_month: 5, due_day: null, budget_amount: 10000, actual_amount: null, is_reserved: true, monthly_amount: null, saved_opening: 0, account_id: null, repeat: 'once', ...o })
@@ -91,5 +91,33 @@ describe('1行の入力', () => {
     expect(q('旅行 1.5万 来月10日')).toEqual({ name: '旅行', amount: 15000, year: 2027, month: 1, day: 10 })
     expect(q('更新料 2028年7月 25000')).toEqual({ name: '更新料', amount: 25000, year: 2028, month: 7, day: null })
     expect(q('病院 5000 12/29').year).toBe(2026)
+  })
+})
+
+describe('カードと税金のつなぎ', () => {
+  const rule = (id: string, name: string, amount: number, due_day: number) => ({ id, name, direction: 'out' as const, amount, due_day, account_id: null, category_id: null })
+  const inp = (x: Partial<HomeInput> = {}): HomeInput => ({
+    startDay: 25, today: '2026-12-27', rules: [rule('r', '楽天カード', 70000, 27), rule('j', 'JCBカード', 150000, 10)], bigs: [], lines: [], funds: [], incomeActuals: [], accounts: [], divisions: {}, pots: [], savings: null,
+    cards: { totals: [{ card: 'rakuten', month: '2026-12', amount: 62000 }], months: [{ card: 'jcb', month: '2027-01', used: null, used_date: null, billed: 168000 }], installments: [] }, ...x,
+  })
+  it('決まった請求はその額、まだの月は見込み', () => {
+    expect(homeItems(inp(), '2026-12').map(i => [i.card, i.amount, i.approx])).toEqual([['jcb', 168000, false], ['rakuten', 62000, false]].sort((a, b) => (a[0] === 'rakuten' ? -1 : 1)))
+    expect(homeItems(inp(), '2027-01').map(i => [i.amount, i.approx])).toEqual([[70000, true], [150000, true]])
+  })
+  it('分割は先の月に上乗せ', () => {
+    const i = inp(); i.cards!.installments = [{ id: 'x', card: 'jcb', name: 'ソファ', total: 40000, monthly: 20000, fee: 500, first_month: '2027-02' }]
+    expect(homeItems(i, '2027-01').find(x => x.card === 'jcb')!.amount).toBe(170500)
+    expect(homeItems(i, '2027-03').find(x => x.card === 'jcb')!.amount).toBe(150000)
+  })
+  it('戻る額は臨時収入、住民税は6月から、ふるさと納税は特別費（0円の行は消したもの）', () => {
+    const links = { refunds: [{ month: '2027-12', amount: 30000 }], residentNow: { month: '2026-08', amount: 29800 }, residentSteps: [{ from: '2027-06', amount: 22000 }], items: [{ taxKey: 'furusato-2027', name: 'ふるさと納税', year: 2027, month: 12, day: 20, amount: 40000 }] }
+    const i = inp({ links, incomeActuals: [{ period_month: '2026-08', category_id: 'a', name: 'ゆうき給料', amount: 260000 }] })
+    expect(potsOf(i, '2027-12').extra).toMatchObject({ total: 30000, estimated: true })
+    expect(salaryOf(i, '2027-05').total).toBe(260000); expect(salaryOf(i, '2027-06').total).toBe(267800)
+    const t = withTaxItems([], links)
+    expect(homeItems({ ...i, bigs: t }, '2027-11').filter(x => x.kind === 'big').map(x => [x.name, x.amount])).toEqual([['ふるさと納税', 40000]])
+    const row = { ...t[0], id: 'z', budget_amount: 0 }
+    expect(withTaxItems([row], links)).toMatchObject([{ id: 'z', budget_amount: 40000 }])
+    expect(homeItems({ ...i, bigs: withTaxItems([{ ...row, actual_amount: 0 }], links) }, '2027-11').filter(x => x.kind === 'big')).toEqual([])
   })
 })

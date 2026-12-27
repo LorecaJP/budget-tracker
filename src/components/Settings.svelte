@@ -49,7 +49,7 @@
   const buildLabel = new Date(__BUILD_TIME__).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 
   // --- 作り替え§12：新しい画面を試す（localStorage・端末ごと） ---
-  const newUi = (() => { try { return localStorage.getItem('yutori_new_ui') === '1' } catch { return false } })()
+  const newUi = (() => { try { return localStorage.getItem('yutori_new_ui') !== '0' } catch { return true } })()
   function toggleNewUi(on: boolean) {
     try { localStorage.setItem('yutori_new_ui', on ? '1' : '0') } catch { /* 保存できない環境では何もしない */ }
     location.reload()
@@ -73,17 +73,19 @@
     accounts = await listAccounts(true)
     categories = await listCategories(true)
     const fc = await getFuyouConfig()
+    emiHours = fc.month_hours
     emiWage = fc.hourly_wage; emiCap = fc.year_cap
   }
   onMount(reload)
 
   // --- 扶養トラッカー（えみ）設定 ---
   let emiWage = $state(1180)
+  let emiHours = 82   // 1か月の上限（新しい設定で変える）
   let emiCap = $state(1060000)
   let emiMsg = $state('')
   async function saveEmi() {
     emiMsg = '保存中…'
-    const { error } = await saveFuyouConfig({ hourly_wage: +emiWage, year_cap: +emiCap }, $session!.user.id)
+    const { error } = await saveFuyouConfig({ hourly_wage: +emiWage, year_cap: +emiCap, month_hours: emiHours }, $session!.user.id)
     emiMsg = error ? '保存に失敗：' + error.message + '（settings に列追加が必要かもしれません）' : '保存しました'
   }
 
@@ -188,7 +190,7 @@
 <div class="screen">
   <h1 class="lg-title">設定</h1>
   <div class="card">
-    <label class="check"><input type="checkbox" checked={newUi} onchange={(e) => toggleNewUi((e.currentTarget as HTMLInputElement).checked)} /> 新しい画面を試す（作り替え中）</label>
+    <label class="check"><input type="checkbox" checked={newUi} onchange={(e) => toggleNewUi((e.currentTarget as HTMLInputElement).checked)} /> 新しい画面を使う</label>
     <p class="hint">オンにすると、ホームが新しい画面（その月の支払いと、何で払うか）になります。この端末だけの設定で、オフにすればいつでも今の画面に戻ります。</p>
   </div>
 

@@ -54,7 +54,8 @@
 │  ├─ household_share.sql      # 世帯共有（えみ専用ログイン）の適用・連携・ロールバック
 │  ├─ shifts.sql               # シフト・見込み（扶養）
 │  ├─ plan.sql                 # 作り替え§12：割り当ての入れ物（列の追加＋plan_lines / fund_uses）
-│  └─ home.sql                 # 新しいホームの入れ物（何で払うか・アイコン・plan_pots）
+│  ├─ home.sql                 # 新しいホームの入れ物（何で払うか・アイコン・plan_pots）
+│  └─ pages.sql                # 新しいカード・扶養・税金・設定の入れ物（card_months / card_installments / tax_inputs、settings の扶養の列）
 └─ src/
    ├─ main.ts
    ├─ App.svelte           # タブ構成（6タブ）・認証ゲート・起動時に設定読込→シード→描画。分析/年間/楽天は「ふりかえり」(Reports)、支払い/特別費は「そなえ」(Prepare)にセグメントで集約
@@ -73,7 +74,12 @@
    │  │  ├─ allocation.ts  #   作り替え§12の計算（純粋関数）：月の区切り・休日・手取り・割り当て・繰り越し・大きな支払いの積立・年のまとめ
    │  │  ├─ allocation.test.ts # 上記の単体テスト（vitest）
    │  │  ├─ home.ts        #   新しいホームの計算（項目・枠・円グラフ・1行入力の読み取り）＋ home.test.ts
-   │  │  └─ icons.ts       #   支払いのアイコン（Lucide）
+   │  │  ├─ cards.ts       #   カードの請求（締め日・見込み・分割リボ）＋テスト
+│  │  ├─ fuyou.ts       #   扶養の計算（支給月のセル・あと働ける量・カレンダー）＋テスト
+│  │  ├─ tax.ts         #   税金の計算（年末調整・ふるさと納税・住民税。税の決まりは年ごとの RULES）＋テスト
+│  │  ├─ ui.ts          #   円の表示・数字の読み取りなど
+│  │  └─ icons.ts       #   支払いのアイコン（Lucide）
+│  ├─ statement.ts      # 「明細を読み込む」：PDFの種類を見分けて読む＋テスト
    │  ├─ payslip/          # 給与・賞与PDF取込（§6）
    │  │  ├─ types.ts       #   ParsedPayslip 型（kind: salary/bonus 等）
    │  │  ├─ extract.ts     #   pdf.js でテキスト抽出 / 全ページ行復元(extractPdfRows) / 画像化（Safari対応は §8）
@@ -84,7 +90,9 @@
    │     └─ parse.ts       #   楽天カード請求明細PDFのパーサ＋店名→カード利用カテゴリ自動判定（§6末）
    └─ components/
       ├─ plan/
-      │  ├─ HomeMonth.svelte   # 新しいホーム（§12「新しいホーム」）。PlanIcon.svelte＝色つきアイコン
+      │  ├─ HomeMonth.svelte   # 新しいホーム（§12「新しいホーム」）。page='special' で特別費のページ、box で「箱で見る」。PlanIcon.svelte＝色つきアイコン
+      │  ├─ Cards / Fuyou / Etc（Load・Accounts・Tax・Prefs）.svelte  # 新しいカード・扶養・その他（§12「新しいほかのページ」）
+      │  ├─ Ring.svelte / Sheet.svelte / hm.css  # 円グラフ・下から出る画面・共通の見た目（クラスは hm- で始める）
       │  ├─ plan.css           # 新しい画面の共通の見た目（iPhone純正アプリの作法・セージ）。必ず `:is(.pm, .pm-sheet)` の下に書く＝app.css の共通クラスとぶつけない
       │  ├─ PlanBig.svelte     # 作り替え§12 ③「大きな支払い」：払う日の順に 金額・何月の給料で払うか・積立済み/あと・毎月の積立×回数。追加/編集（年・月・日（空＝未定）・くりかえし・積み立てる・毎月の積立の手入力・前から貯まっていた額・貯金から当てる）・次の分を作る・消す。過去の支払いは折りたたみ。新しい画面を試すとき「そなえ」タブがこれ（ラベル「大きな支払い」）
       │  └─ PlanMonth.svelte   # 作り替え§12 ②「今月」：使えるお金（収入・繰り越し・貯金から）を毎月の支出・大きな支払いの積立に割り当てる。行の編集（予定・実際・割り当て）・一括割り当て・毎月の項目の追加/編集（収入はカテゴリを付けると明細の手取りに置き換わる）・口座の役割・移す額。設定の「新しい画面を試す」（localStorage `yutori_new_ui`）でホームがこれになる
@@ -121,7 +129,7 @@
 - **recurring_rules**（定期）: name, amount, type, category_id, account_id, cycle(monthly/weekly), day_of_month, weekday, start_date, end_date, active, memo
 - **budgets**（予算）: category_id, period_month('YYYY-MM'), amount。`unique(user_id, category_id, period_month)`。**予算＝その月の「予定額」として「収支」タブ（月次・年間）に表示し、実績が入ると置き換える**（`db.ts` の `listBudgetsForYear`/`setBudgetAllMonths`＝年12ヶ月へ一括）。
 - **special_expenses**（特別費）: name, year, planned_month(1-12), budget_amount, actual_amount(null=予定), is_reserved(積立対象か), transaction_id
-- **settings**（設定・1行）: month_start_day(既定25), currency('JPY'), emi_hourly_wage(既定1180), emi_year_cap(既定1030000=扶養トラッカーの年間上限。103万円＝夫の会社の扶養手当の条件)。**アプリで使用中**（§4）。emi_* は後から追加した列（既存DBは `alter table settings add column if not exists ...`。未追加でも既定値で動作）。**世帯共有時は世帯で1行＝owner の行を共有**（`getSettings`/`saveSettings`/`saveFuyouConfig` は `limit(1)` で単一行を読み、更新は既存行の `user_id` を対象にする＝えみが変えても owner 行を更新し2行に増えない）。
+- **settings**（設定・1行）: month_start_day(既定25), currency('JPY'), emi_hourly_wage(既定1180), emi_year_cap(既定1230000=扶養トラッカーの年間上限。123万円＝会社の扶養手当の条件。2026年に103万円から変更), emi_month_hours(既定82=1か月の上限の時間)。**アプリで使用中**（§4）。emi_* は後から追加した列（既存DBは `alter table settings add column if not exists ...`。未追加でも既定値で動作）。**世帯共有時は世帯で1行＝owner の行を共有**（`getSettings`/`saveSettings`/`saveFuyouConfig` は `limit(1)` で単一行を読み、更新は既存行の `user_id` を対象にする＝えみが変えても owner 行を更新し2行に増えない）。
 - **payslip_details**（給与明細の追加項目・扶養トラッカー用）: person, pay_date, gross, taxable(課税支給額), commute(通勤手当), work_minutes(総労働時間・分), transaction_id。給与取込時に保存（`unique(user_id, person, pay_date)`＝再取込で更新）。**後から追加した表**。未作成でもアプリは動く（扶養タブは総支給のみ表示・取込時の保存は黙ってスキップ＝`listPayslipDetails`/`upsertPayslipDetail` がフォールバック）。
 - **rakuten_transactions**（楽天カード明細・**家計簿本体とは別管理**の分析用）: use_date, merchant(利用店名), amount(利用金額), person(本人/家族), category(カード利用カテゴリ・自動判定&編集可), statement_month('YYYY-MM'＝請求月)。「楽天」タブで使用。**後から追加した表**。未作成でも空表示で動く（`listRakutenTx`）。請求月単位で置き換え（`replaceRakutenStatement`＝再取込で重複しない・手直し済みの店カテゴリは引き継ぐ）。固定費の二重計上を避けるため本体 transactions には入れない。
 - **scheduled_payments**（支払い予定・引落の事前把握）: name, amount(確定額/予定額), due_date(単発の引落日・null可), due_day(1-28＝毎月くりかえしの引落日), account_id(引落口座), category_id, status(planned/confirmed/paid), memo。「支払い」タブで使用。**後から追加した表**。未作成でも動く（取得は空配列フォールバック＝`listScheduledPayments`。追加時のみ要作成）。`due_day` があれば毎月くりかえし（`businessday.ts` の `nextMonthlyDue` で次回引落日を休日補正して表示）、無ければ `due_date` の単発。既存表には `add column if not exists due_day` ＋ `due_date drop not null`。
@@ -336,7 +344,7 @@ npm run build            # 本番ビルド確認
 - 見た目：**iPhone 純正アプリの作法**（端末の文字＝ヒラギノ、灰色の背景に白い一覧、左を空けた細い区切り線、影なし、状態は色付きの小さな文字だけ）。操作の色は**セージ**（文字 `#4F6B3A`・塗り `#5E7A45`・棒 `#7E9466`）。
 
 ### 画面の設計の決定版（2026-12-27 オーナー了承。⑥はこの形で作る）
-**上の「決まった画面（試作どおり）」の見た目・タブより、こちらを優先する。** 作る順番：**ホーム ✅ → 特別費 → 明細を読み込む・カード → 扶養 → 口座・税金・設定 → 古い画面を消す**（作ったところは下の「新しいホーム」）。
+**上の「決まった画面（試作どおり）」の見た目・タブより、こちらを優先する。** 作る順番：**ホーム ✅ → 特別費 ✅ → 明細を読み込む・カード ✅ → 扶養 ✅ → 口座・税金・設定 ✅ → 古い画面を消す（まだ）**（作ったところは下の「新しいホーム」「新しいほかのページ」）。
 - 試作（操作できる。オーナーのみ閲覧）：全ページの決定版 https://claude.ai/artifact/ULUg8HAM5u5QUXdZGFRq2b 。数字は一部見本。
 - タブ：**ホーム ／ 特別費 ／ カード ／ 扶養 ／ その他**。えみのログインは**扶養と「その他」（設定だけ）**を見せ、収入・カード・口座・税金は見せない（RLS をどうするかは実装の時に検討）。
 - 共通：
@@ -367,7 +375,7 @@ npm run build            # 本番ビルド確認
 - 決まりを作った時に調べたこと（2026・2027年の収入）：本人の所得税は178万円まで0円、配偶者控除は136万円まで。住民税がかからない上限は市によって 112万〜119万円（住んでいる市の案内で確かめる）。社会保険は2026年10月から金額ではなく週20時間以上で加入。
 
 ### 新しいホーム（2026-12-27 実装。決定版の1つ目）
-「新しい画面を試す」がオンのとき、ホームが `src/components/plan/HomeMonth.svelte` になる（②の `PlanMonth.svelte` は**もう表示していない**。口座の役割・年ごとの画面などの参考に残してあり、最後の片付けで消す）。オンのとき、えみのタブは扶養と設定だけ。
+ホームは `src/components/plan/HomeMonth.svelte`（②の `PlanMonth.svelte` は**もう表示していない**。口座の役割・年ごとの画面などの参考に残してあり、最後の片付けで消す）。
 - 計算は `src/lib/plan/home.ts`（純粋関数。テスト `home.test.ts`）、アイコンは `icons.ts`（Lucide）＋`PlanIcon.svelte`、保存は `db.ts` の「新しいホーム」の節。
 - 入れ物は **`supabase/home.sql`**（plan.sql の後に実行。列の追加と `plan_pots` だけで、既存データは変えない）。**本番DBに適用済み（2026-12-27。既存データは変わらず）**。
   - `plan_lines.source`＝その月のその項目を何で払うか（salary/savings/bonus/extra/none。空は、毎月の項目＝給料・特別費＝未定）。特別費は払う月の `kind='big'` の行に入れる。
@@ -381,7 +389,20 @@ npm run build            # 本番ビルド確認
 - 特別費のくりかえし（毎年・2年ごと）は、**先の年の分をDBに作らずに計算で出す**（`occurrences`）。直した時だけ、その年の行を作る。同じ名前の次の行がある年からは、その行に引き継ぐ。
 - 日にち未定の特別費は、その月の1日として扱う（12月中 → 11月度）。
 - **落とし穴**：db.ts の取得は失敗すると空を返すので、通信できない時に「0円」と見せないよう `loadHomeInput` で1回だけ確かめてエラーにしている。
-- まだ無いもの：「箱で見る」、JCB、カードの分割・リボ、年末調整の額とのつなぎ（それぞれのページを作る時に足す）。
+
+### 新しいほかのページ（2026-12-27 実装。新しい画面が標準になった）
+- **新しい画面が標準**（`localStorage.yutori_new_ui` が `'0'` の時だけ古い画面）。「その他」→「設定」→「古い画面に戻す」で戻り、古い設定の「新しい画面を使う」で新しい方へ。**古い画面は1〜2週間使って困らなければ消す**（消すのは画面だけ。データは残す）。
+- タブ：ホーム／特別費／カード／扶養／その他。えみは扶養と「その他」（＝設定だけ。書き出し・古い画面は出さない）。**画面で隠しているだけで、RLS では世帯のデータを読める**。
+- 入れ物は `supabase/pages.sql`（本番DBに適用済み 2026-12-27。列・表の追加と `card_source` の決まりに 'jcb' を足しただけで、行は変えていない）。未適用でも画面は動く（保存だけできない）。
+- 特別費：これから1年（くりかえしの先の年も計算で出す）。下の「過ぎた分」から前の年の項目を開いて「毎年」にすると、次の年の分が出る。
+- カード：`cardView`（home.ts）が、請求額＝その月の実際の額 → 明細の合計 → 手入力の請求額（`card_months.billed`）→ 予定 → 「今日までに使った額＋残りの日数ぶんの平均」→ 平均＋分割・リボ の順で決める。円は、選んだカード全部の明細がある月だけ使いみち（場所固定）、無ければカードごと。ホームにカードの行が無ければ「ホームの毎月の支払いに足す」が出る（自動では足さない）。
+  - カードの引き落としは月度で数える：楽天27日＝同じ月、JCB10日＝次の月（`billMonth`）。
+- 明細を読み込む：`statement.ts` が見分ける。文字の無いPDF（スキャン）は給与明細とみなして OCR。**給与も楽天も、新しい分を入れてから前の分を消す**（途中で失敗しても無くならない）。JCB の読み取りは見本が無いので未作成（「まだ読み取れません」と出る）。
+- 扶養：最初に開くのは「今月のシフトの給料が入る年」（12月は翌年）。月初1〜5日の支給は前の月末分とみなす（`payKeyOf`）。額は 明細 ＞ 手入力 ＞ シフト。交通費の見込みは1日360円（`COMMUTE_PER_DAY`）。
+- 税金：明細がある月は明細の額、無い月は見込み。見込みの初期値は前の明細から計算する（歩合の低めは0円）ので、家計の額をコードに書かない。低めの戻る額→12月度の臨時収入、ふるさと納税・不足→特別費（`tax_key` の行。`budget_amount` が0の間は計算した額、`actual_amount`=0 は消した印）、住民税の変化→給料の見込み。12月の明細を読み込むと、戻る額は手取りに入るので出さない。**2028年からの税の決まりは仮**（`RULES` に足す）。
+- 口座：給料が入る口座は `role='salary'`、無ければ名前に「楽天」「ゆうき」がある口座。
+- 前は settings に扶養の列が無く、古い設定の時給・上限が保存されていなかった（pages.sql で解決）。
+- `fetchAll`（db.ts）：Supabase は1回1000行までなので、カード明細と書き出しは続きも読む。
 
 ### 実データを当てて分かったこと（2026-11-09 の書き出し）
 - 口座：ゆうちょ（家賃・電気・保険・携帯・水道など）／住信SBI（定期代・**貯金**）／楽天銀行（ゆうき）（**給料の受け取り**・楽天カードの引き落とし・ゆうきおこづかい）／楽天銀行（えみ）（えみの給料・えみおこづかい）。
