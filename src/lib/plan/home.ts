@@ -201,7 +201,7 @@ export function subList(inp: HomeInput): SubRow[] {
     const d = subDates(r, today, to)
     return d.length ? [{ id: r.id, cycle: cycleOf(r), per: perMonth(r), monthly: true, name: r.name, amount: r.amount, next: d[0], card: cardPaid(r.pay_method)!, ...look(r.name, r.icon, r.icon_color), year: r.amount * d.length }] : []
   })
-  const bigs = occurrences(inp.bigs, y + 3).map(o => o.big).filter(b => (b.repeat ?? 'once') !== 'once' && cardPaid(b.pay_method) && b.actual_amount == null && bigDate(b) >= today)
+  const bigs = occurrences(inp.bigs, y + 3).map(o => o.big).filter(b => (b.repeat ?? 'once') !== 'once' && !b.monthly_amount && cardPaid(b.pay_method) && b.actual_amount == null && bigDate(b) >= today)
   for (const name of new Set(bigs.map(b => b.name))) {
     const b = bigs.filter(b => b.name === name).sort((a, b) => cmp(bigDate(a), bigDate(b)))[0], next = bigDate(b)
     rows.push({ id: b.id, cycle: '', per: 0, monthly: false, name, amount: b.budget_amount, next, card: cardPaid(b.pay_method)!, ...look(name, b.icon, b.icon_color), year: next <= to ? b.budget_amount : 0 })
