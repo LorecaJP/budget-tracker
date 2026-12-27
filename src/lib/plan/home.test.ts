@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { netIncomes, type BigPayment, type PlanLine, type PlanRule } from './allocation'
-import { asideOf, byAccount, chargesOn, homeItems, nextBonusMonth, occurrences, parseQuick, potsOf, ringOf, RING, salaryOf, sourcesIn, specialItems, subDates, subList, withTaxItems, type HomeInput } from './home'
+import { asideOf, byAccount, chargesOn, homeItems, nextBonusMonth, occurrences, parseQuick, potsOf, ringOf, RING, salaryOf, savePlans, sourcesIn, specialItems, subDates, subList, withTaxItems, type HomeInput } from './home'
 
 const rule = (id: string, o: Partial<PlanRule> = {}): PlanRule => ({ id, name: id, direction: 'out', amount: 1000, due_day: 27, account_id: null, category_id: null, ...o })
 const big = (id: string, o: Partial<BigPayment> = {}): BigPayment => ({ id, name: id, year: 2027, planned_month: 5, due_day: null, budget_amount: 10000, actual_amount: null, is_reserved: true, monthly_amount: null, saved_opening: 0, account_id: null, repeat: 'once', ...o })
@@ -208,5 +208,30 @@ describe('毎月取り置く額', () => {
   it('カードで払うものは、引き落としの日まで', () => {
     const a = asideOf(input({ rules: [rule('j', { name: 'JCBカード', amount: 0, due_day: 10 })], bigs: [big('p', { name: 'PS', year: 2026, planned_month: 12, due_day: 29, budget_amount: 12000, pay_method: 'JCBカード' })] }))
     expect(a).toMatchObject({ monthly: 12000, until: '2027-02-10', times: 1 })
+  })
+})
+
+describe('毎月の積立', () => {
+  const dis = big('d', { name: 'ディズニー', planned_month: 10, due_day: 5, budget_amount: 250000, monthly_amount: 10000, repeat: 'yearly', created_at: '2026-12-27T00:00:00Z' })
+  const inp = (o: Partial<HomeInput> = {}) => input({ bigs: [dis], accounts: [{ id: 'sbi', name: '住信SBI', role: 'savings' }], ...o })
+  const row = (i: HomeInput, k: string) => homeItems(i, k).find(x => x.saving)
+  it('作った次の月度から、払う月度の前まで、給料から払う行が出る', () => {
+    expect(row(inp(), '2026-12')).toBeUndefined(); expect(row(inp(), '2027-09')).toBeUndefined()
+    expect(row(inp(), '2027-01')).toMatchObject({ name: 'ディズニー貯金', amount: 10000, source: 'salary', date: '2027-01-25', accountId: 'sbi', group: 'fixed' })
+    expect(row(inp(), '2027-10')).toMatchObject({ amount: 10000 })   // 来年の分は、払った次の月度から
+  })
+  it('貯まった額は今日まで。払う時に要る額は、これから貯まる分も引く。その月だけ多くできる', () => {
+    const i = inp({ today: '2027-03-26', lines: [line('2027-03', 'big', 'd', { planned: 50000 })] }), p = homeItems(i, '2027-09').find(x => x.refId === 'd')!
+    expect(p.got).toBe(70000); expect(p.saved).toBe(70000 + 50000)   // 1・2月 1万円、3月 5万円、4〜8月 1万円
+    expect(savePlans(i, 2028).map(x => [x.start, x.pay])).toEqual([['2027-01', '2027-09'], ['2027-10', '2028-09']])
+  })
+  it('カードで払うなら、引き落としの月度の前まで', () => {
+    const i = inp({ rules: [rule('j', { name: 'JCBカード', amount: 0, due_day: 10 })], bigs: [{ ...dis, pay_method: 'JCBカード' }] })
+    expect(savePlans(i, 2027)[0]).toMatchObject({ pay: '2027-10', all: 90000 })
+  })
+  it('「毎月取り置く額」には入れず、取り置きの残高からも除く。貯金という名前の毎月の支払いは最初から給料', () => {
+    expect(asideOf(inp()).until).toBeNull()
+    const i = inp({ today: '2027-02-26', savings: { accountId: 'sbi', balance: 50000, date: '2027-02-26' } }); expect(asideOf(i).have).toBe(30000)
+    expect(homeItems(input({ rules: [rule('k', { name: '貯金（使わない）' }), rule('x')] }), '2027-01').map(x => [x.name, x.source]).sort()).toEqual([['x', null], ['貯金（使わない）', 'salary']])
   })
 })

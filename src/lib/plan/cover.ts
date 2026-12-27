@@ -15,6 +15,8 @@ export interface Later { id: string; key: string; salary: number; monthly: numbe
 export interface Cover { accounts: Acc[]; incomes: Income[]; big: HomeItem[]; monthly: HomeItem[]; later: Later[] }   // accounts の balance は今日の額
 
 export const rowId = (i: HomeItem) => `${i.id}|${i.key}`
+// 毎月の積立（ディズニー貯金など）は、手元のお金の中で移るだけなので、支払いに数えない
+const payItems = (inp: HomeInput, k: string) => homeItems(inp, k).filter(i => !i.saving)
 const lastDay = (key: string) => `${key}-${String(new Date(+key.slice(0, 4), +key.slice(5, 7), 0).getDate()).padStart(2, '0')}`
 const isBig = (i: HomeItem) => i.group === 'special' || !!i.card
 
@@ -27,7 +29,7 @@ export function coverOf(inp: HomeInput, accounts: Acc[], until: string): Cover {
   const apart = (id: string | null) => live.some(a => a.id === id) && !shown.some(a => a.id === id)   // もう分けてある口座
   const dates = shown.map(a => (a.balance != null ? a.balance_date : null)).filter((d): d is string => !!d).sort()
   const from = [periodOfDate(dates[0] ?? today, startDay), cur].sort()[0]
-  const due = keyRange(from, until).flatMap(k => homeItems(inp, k)).filter(i => !(i.kind === 'big' && settled(inp, i)))
+  const due = keyRange(from, until).flatMap(k => payItems(inp, k)).filter(i => !(i.kind === 'big' && settled(inp, i)))
   const emiAcc = emiAccount(live), emi = emiAcc?.id
   const typed = emiAcc?.balance != null && emiAcc.balance_date && periodOfDate(emiAcc.balance_date, startDay) === cur ? emiAcc.balance : null
   const pays: Income[] = keyRange(from, cur).flatMap(k => salaryParts(inp, k).map(p => {
@@ -46,7 +48,7 @@ export function coverOf(inp: HomeInput, accounts: Acc[], until: string): Cover {
   const later = keyDiff(cur, until) > 0 ? keyRange(shiftKey(cur, 1), until).flatMap(k => {
     const salary = salaryOf(inp, k).total
     if (salary == null) return []
-    const monthly = sumOf(homeItems(inp, k).filter(i => !isBig(i)))
+    const monthly = sumOf(payItems(inp, k).filter(i => !isBig(i)))
     return [{ id: `later|${k}`, key: k, salary, monthly, left: salary - monthly }]
   }) : []
   const byDate = (a: HomeItem, b: HomeItem) => ((a.date ?? a.key) < (b.date ?? b.key) ? -1 : 1)

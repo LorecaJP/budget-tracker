@@ -134,7 +134,7 @@
     if (!i.virtualYear) return { id: i.refId, error: null }
     const { data, error } = await insertBig({
       name: b.name, year: i.virtualYear, planned_month: b.planned_month, due_day: b.due_day, budget_amount: b.budget_amount, actual_amount: null,
-      is_reserved: b.is_reserved, repeat: b.repeat, account_id: b.account_id,
+      is_reserved: b.is_reserved, repeat: b.repeat, account_id: b.account_id, ...(b.monthly_amount ? { monthly_amount: b.monthly_amount } : {}),
       ...(b.icon != null ? { icon: b.icon } : {}), ...(b.icon_color != null ? { icon_color: b.icon_color } : {}), ...(b.pay_method ? { pay_method: b.pay_method } : {}),
     })
     if (data && cur === i.id) cur = `b:${data.id}`
@@ -161,6 +161,7 @@
   const setAccount = (i: HomeItem, id: string | null) => save(() => i.kind === 'payment'
     ? patchPlanRule(i.refId, { account_id: id }) : onBig(i, b => patchBig(b, { account_id: id })))
   function setAmount(i: HomeItem, v: number) {
+    if (i.saving) return save(() => patchPlanLine(i.key, 'big', i.refId, { planned: v }))   // その月だけの積立の額
     if (i.kind === 'payment') {
       const l = inp!.lines.find(l => l.period_month === key && l.payment_id === i.refId)
       return save(() => patchPlanLine(key, 'payment', i.refId, l?.actual != null || (i.card && !i.approx) ? { actual: v } : { planned: v }))
@@ -176,6 +177,7 @@
     ? patchPlanRule(i.refId, p) : onBig(i, id => patchBig(id, p)))
   const setGroup = (i: HomeItem, g: string) => save(() => patchPlanRule(i.refId, { item_group: g as 'fixed' | 'variable' }))
   const setRepeat = (i: HomeItem, r: string) => save(() => onBig(i, id => patchBig(id, { repeat: r as Repeat })))
+  const setMonthly = (i: HomeItem, v: number | null) => save(() => onBig(i, id => patchBig(id, { monthly_amount: v || null })))
   const setSaved = (i: HomeItem, v: number) => save(() => onBig(i, id => patchBig(id, { saved_opening: Math.min(v, i.amount) })))
   // 日にち：毎月の項目は日だけ、特別費は年月日
   const setDay = (i: HomeItem, v: string) => {
@@ -314,7 +316,7 @@
     suppress = true; setTimeout(() => { suppress = false }, 80)
     if (!ok || !g.over) return
     if (axis === 'account' && view !== 'box') { if (g.over !== g.item.accountId) setAccount(g.item, g.over) }
-    else if (g.over !== g.item.source) setSource(g.item, g.over as Source)
+    else if (g.over !== g.item.source && !(g.item.saving && g.over === 'savings')) setSource(g.item, g.over as Source)
   }
   // 持ち上げている間は画面を動かさない（iOS は passive:false の touchmove で止める）
   onMount(() => {
@@ -404,7 +406,7 @@
         {#if grid}
           {@render mark(i, 62)}<span class="n">{i.name.replace(/（.*/, '')}</span><b>{amt(i)}</b><small>{i.dateLabel}</small>
         {:else}
-          {@render mark(i, 34)}<span class="t"><b>{i.name}</b><small>{subOf(i)}</small>{#if i.saved}<span class="hm-bar" style:--c={COLORS[i.color]}><i style:width="{i.saved / i.amount * 100}%"></i></span>{/if}</span><span class="a">{amt(i)}</span>
+          {@render mark(i, 34)}<span class="t"><b>{i.name}</b><small>{subOf(i)}</small>{#if i.got && !i.saving || i.kind === 'big' && inp?.bigs.find(b => b.id === i.refId)?.monthly_amount && !i.saving}<span class="hm-bar" style:--c={COLORS[i.color]}><i style:width="{i.got / i.amount * 100}%"></i></span>{/if}</span><span class="a">{amt(i)}</span>
         {/if}
       </button>
     {/snippet}
@@ -512,11 +514,16 @@
     {#key it.id}
       <div class="hm-big"><PlanIcon icon={it.icon} bg={COLORS[it.color]} size={76} /><strong>{it.name}</strong><button class="hm-link" onclick={() => sheet = 'icon'}>アイコンと色を変える</button></div>
       <div class="hm-card">
-        {@render money('hm-a', monthly ? `${parseKey(key).m}月度の金額` : '金額', it.approx && !it.amount ? null : it.amount, v => { if (v != null) setAmount(it, v); else resync() })}
-        {#if !monthly && !it.via}{@render money('hm-s', '取ってある額', it.saved || null, v => setSaved(it, v ?? 0))}{/if}
+        {@render money('hm-a', monthly || it.saving ? `${parseKey(it.key).m}月度の金額` : '金額', it.approx && !it.amount ? null : it.amount, v => { if (v != null) setAmount(it, v); else resync() })}
+        {#if !monthly && big && !it.saving}
+          {#if it.group === 'special' && !big.tax_key}{@render money('hm-ms', '毎月の積立', big.monthly_amount || null, v => setMonthly(it, v), 'なし')}{/if}
+          {#if big.monthly_amount || !it.via}{@render money('hm-s', big.monthly_amount ? 'ほかに足した額' : '取ってある額', (it.virtualYear ? 0 : big.saved_opening) || null, v => setSaved(it, v ?? 0))}{/if}
+          {#if big.monthly_amount}<div class="hm-l"><span>今までに貯まった額</span><span>{yen(it.got)}</span></div><div class="hm-l"><span>払う時までに貯まる額</span><span>{yen(it.saved)}</span></div>{/if}
+        {/if}
+        {#if it.saving}<div class="hm-l"><span>今までに貯まった額</span><span>{yen(it.got)}</span></div>{/if}
       </div>
       {#if monthly && rule && (!it.card || (it.approx && !it.least)) && it.amount !== rule.amount}<button class="hm-link left" disabled={busy} onclick={() => amountForAll(it)}>この金額を先の月にも使う</button>{/if}
-      <div class="hm-card gap">
+      {#if !it.saving}<div class="hm-card gap">
         {#if monthly}
           <div class="hm-f"><label for="hm-g">種類</label><select id="hm-g" use:sync={it.group} onchange={e => setGroup(it, e.currentTarget.value)}><option value="fixed">固定費</option><option value="variable">変動費</option></select></div>
         {:else if big}
@@ -527,17 +534,17 @@
         {#if !it.via}<div class="hm-f"><label for="hm-ac">どこから</label><select id="hm-ac" use:sync={it.accountId ?? ''} onchange={e => setAccount(it, e.currentTarget.value || null)}><option value="">決まっていない</option>{#each usable as a (a.id)}<option value={a.id}>{a.name}</option>{/each}</select></div>{/if}
         <div class="hm-f"><label for="hm-p">払い方</label><select id="hm-p" use:sync={it.payMethod} onchange={e => patchItem(it, { pay_method: e.currentTarget.value || null })}><option value="">決まっていない</option>{#each monthly ? PAY : PAY_BIG.includes(it.payMethod) || !it.payMethod ? PAY_BIG : [...PAY_BIG, it.payMethod] as p (p)}<option>{p}</option>{/each}</select></div>
         {#if it.via}<div class="hm-l"><span>引き落とし</span><span>{ymd(it.via.date)}</span></div>{/if}
-      </div>
+      </div>{/if}
       {#if it.card && inp && it.approx}
         {@const on = chargesOn(inp, it.card, billMonth(it.card, it.key, startDay))}
         {#if on.length}<h2 class="hm-gh"><span>うち決まっている支払い</span>{yen(sumOf(on))}</h2><div class="hm-card">{#each on as b (b.name + b.date)}<div class="hm-l"><span>{b.name}<small>{ymd(b.date)}</small></span><span>{yen(b.amount)}</span></div>{/each}</div>{/if}
       {/if}
       {#if !it.via}<div class="hm-card gap">
-        {#each sourcesIn(potKey) as s (s.id)}
+        {#each sourcesIn(potKey).filter(s => !it.saving || s.id !== 'savings') as s (s.id)}
           <button class="hm-l src" aria-pressed={it.source === s.id} disabled={busy} onclick={() => setSource(it, it.source === s.id ? null : s.id)}><span>{potName(s.id)}</span><em>{pots?.[s.id].left != null ? '残り ' : ''}{leftText(s.id)}</em><i style:color={s.color}>{#if it.source === s.id}<PlanIcon icon="check" size={20} />{/if}</i></button>
         {/each}
       </div>{/if}
-      <Del text={monthly ? `${parseKey(key).m}月度から先を消す` : it.virtualYear ? 'この年から先を消す' : 'この支払いを消す'} disabled={busy} onclick={() => remove(it)} />
+      {#if !it.saving}<Del text={monthly ? `${parseKey(key).m}月度から先を消す` : it.virtualYear ? 'この年から先を消す' : 'この支払いを消す'} disabled={busy} onclick={() => remove(it)} />{:else}<div class="hm-end"></div>{/if}
     {/key}
   {/if}
 </dialog>
