@@ -130,3 +130,9 @@
 .hm-day .hm-del { margin: 8px 0 -8px !important; }
 .hm-file { display: flex; align-items: center; justify-content: center; box-sizing: border-box; cursor: pointer; } .hm-file input { position: absolute; opacity: 0; width: 1px; height: 1px; } .hm-file.busy { opacity: .35; }
 .hm-del.sure { font-weight: 700 !important; }
+.hm-cvb { display: flex; align-items: center; gap: 8px; width: calc(100% - 24px); margin: 0 12px 14px !important; min-height: 50px; padding: 0 14px !important; background: var(--h-card) !important; border-radius: 12px; }
+.hm-cvb span { flex: 1; text-align: left; } .hm-cvb b { white-space: nowrap; }
+.hm-cover { position: sticky; top: 56px; z-index: 2; background: var(--h-bg); display: flex; flex-direction: column; align-items: center; padding: 0 20px 8px; } .hm-cover strong { font-size: 34px; line-height: 1.25; }
+.hm-l.hm-cnt { justify-content: flex-start; text-align: left; } .hm-l.hm-cnt > i { flex: 0 0 20px; width: 20px; height: 20px; }
+.hm-l.hm-cnt > span { flex: 1 1 0; min-width: 0; padding: 7px 0; text-align: left; } .hm-l.hm-cnt > b { flex: none; min-width: 0; font-weight: 400; white-space: nowrap; }
+.hm-cnt[aria-pressed=false] :is(span, b) { color: var(--h-sec); }

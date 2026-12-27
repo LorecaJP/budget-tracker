@@ -181,17 +181,18 @@ export function nextBonusMonth(key: string): string {
 }
 export const sourcesIn = (key: string) => SOURCES.filter(s => s.id !== 'bonus' || isBonusMonth(key))
 // 給料：明細があれば手取り。まだの人の分は、直近6回の手取りの真ん中（歩合で大きい月に引っぱられないため）
-export function salaryOf(inp: HomeInput, key: string): { total: number | null; estimated: boolean } {
+export function salaryParts(inp: HomeInput, key: string): { name: string; amount: number; estimated: boolean }[] {
   const acts = inp.incomeActuals.filter(a => /給料/.test(a.name))
-  let total: number | null = null, estimated = false
-  for (const name of new Set(acts.map(a => a.name))) {
-    const mine = acts.filter(a => a.name === name)
-    const now = mine.filter(a => a.period_month === key)
-    if (now.length) { total = (total ?? 0) + sumOf(now); continue }
+  return [...new Set(acts.map(a => a.name))].flatMap((name): { name: string; amount: number; estimated: boolean }[] => {
+    const mine = acts.filter(a => a.name === name), now = mine.filter(a => a.period_month === key)
+    if (now.length) return [{ name, amount: sumOf(now), estimated: false }]
     const before = mine.filter(a => keyDiff(a.period_month, key) > 0).sort((a, b) => keyDiff(a.period_month, b.period_month)).slice(0, 6)
-    if (before.length) { total = (total ?? 0) + median(before.map(a => a.amount)) - (/ゆうき/.test(name) ? residentRise(inp.links, key) : 0); estimated = true }
-  }
-  return { total, estimated }
+    return before.length ? [{ name, amount: median(before.map(a => a.amount)) - (/ゆうき/.test(name) ? residentRise(inp.links, key) : 0), estimated: true }] : []
+  })
+}
+export function salaryOf(inp: HomeInput, key: string): { total: number | null; estimated: boolean } {
+  const parts = salaryParts(inp, key)
+  return { total: parts.length ? sumOf(parts) : null, estimated: parts.some(p => p.estimated) }
 }
 // 6月に変わる住民税のぶん：一番新しい明細の額からいくら増えるか（＋は手取りが減る）
 export function residentRise(links: TaxLinks | null | undefined, key: string): number {

@@ -7,6 +7,9 @@
   import Toast from './Toast.svelte'
   import { commit, live, place, queue, resync, sync } from '../../lib/plan/live'
   import { read, seen } from '../../lib/plan/load'
+  import Cover from './Cover.svelte'
+  import { coverOf, totalsOf } from '../../lib/plan/cover'
+  import { coverPref } from '../../lib/plan/coverpref.svelte'
   import PlanIcon from './PlanIcon.svelte'
   import Ring from './Ring.svelte'
   import { portal } from '../../lib/portal'
@@ -77,6 +80,9 @@
   // 特別費のページ：過ぎた1年の分（くりかえしを決めたり、額を直したりする）
   const past = $derived(!inp || !special ? [] : keyRange(shiftKey(currentKey, -12), shiftKey(currentKey, -1)).reverse().flatMap(k => homeItems(inp!, k).filter(i => i.group === 'special')))
   let showPast = $state(false)
+  // 手元のお金と支払い
+  let cover = $state(false)
+  const left = $derived(inp && !special ? totalsOf(coverOf(inp, accounts, coverPref.untilFrom(currentKey)), coverPref.off, coverPref.on) : null)
   const monthOf = (i: HomeItem) => i.date ? i.date.slice(0, 7) : shiftKey(i.key, 1)   // 日にち未定は、その月度の後半の月
   let potAt = $state<string | null>(null)
   const potKey = $derived(potAt ?? key)
@@ -368,6 +374,10 @@
       {/each}
     </div>
 
+    {#if left && view !== 'box' && key === currentKey}
+      <button class="hm-cvb" onclick={() => cover = true}><span>手元のお金と支払い</span><b>{left.entered ? `${left.left < 0 ? '足りない' : 'あまる'} ${yen(Math.abs(left.left))}` : '残高を入れる'}</b><i class="hm-cv next"></i></button>
+    {/if}
+
     <div class="hm-ctl">
       {#if !special}
       <div class="hm-sw grow" role="group" aria-label="並べ方">
@@ -422,6 +432,7 @@
   </div>
 {/if}
 <Toast text={toast} />
+{#if cover && inp}<Cover {inp} {accounts} save={f => save(f)} onclose={() => cover = false} onadd={() => { cover = false; kind = 'special'; open('add') }} />{/if}
 
 <!-- 下から出る画面 -->
 <dialog class="hm hm-dlg" bind:this={dlg} oncancel={commit} onclose={onClosed} onclick={e => { if (e.target === dlg && e.clientY < dlg!.getBoundingClientRect().top) closeSheet() }}>
