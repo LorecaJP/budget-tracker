@@ -1,5 +1,5 @@
 <script lang="ts">
-  // 明細を読み込む。PDFを1つ選ぶと種類を見分けて、確かめてから登録する
+  // 明細を読み込む。PDF か CSV を1つ選ぶと種類を見分けて、確かめてから登録する
   import { onMount } from 'svelte'
   import './hm.css'
   import Toast from './Toast.svelte'
@@ -11,18 +11,20 @@
   import { replaceRakutenStatement, savePayslip } from '../../lib/db'
   import { payday, readStatement } from '../../lib/statement'
   import { COLORS } from '../../lib/plan/home'
-  import type { ParsedRakuten } from '../../lib/rakuten/parse'
+  import type { ParsedCard } from '../../lib/cardcsv'
+  import { CARDS, type CardId } from '../../lib/plan/cards'
+  import type { RakutenTx } from '../../lib/types'
   import type { Account } from '../../lib/types'
   import { comma, dec1, num, yen } from '../../lib/plan/ui'
 
   let { onback }: { onback: () => void } = $props()
-  const monthsOf = (t: { statement_month: string }[]) => [...new Set(t.map(x => x.statement_month))].sort().reverse()
+  const monthsOf = (t: RakutenTx[]): Record<CardId, string[]> => { const f = (c: CardId) => [...new Set(t.filter(x => (x.card ?? 'rakuten') === c).map(x => x.statement_month))].sort().reverse(); return { rakuten: f('rakuten'), jcb: f('jcb') } }
   let dates = $state.raw<{ person: string; date: string }[]>(seen.payslips() ?? [])
-  let months = $state.raw<string[]>(monthsOf(seen.rakuten() ?? []))
+  let months = $state.raw(monthsOf(seen.rakuten() ?? []))
   let accounts = $state.raw<Account[]>(seen.accounts() ?? [])
   let ready = $state(!!(seen.payslips() && seen.rakuten() && seen.accounts())), failed = $state(false), busy = $state(false), toast = $state(''), msg = $state('')
   let list = $state<string | null>(null)
-  let card = $state.raw<ParsedRakuten | null>(null)
+  let card = $state.raw<ParsedCard | null>(null)
   let recat = $state(false)
   interface Pay { person: string; kind: 'salary' | 'bonus'; date: string; gross: number | null; net: number | null; ded: { label: string; amount: number }[]; commute: number | null; minutes: number | null; memo: string; accountId: string }
   let pay = $state<Pay | null>(null)
@@ -40,8 +42,8 @@
   const KINDS = $derived([
     { id: 'ゆうき', name: 'ゆうき 給料', icon: 'wallet', color: 3, have: dates.filter(d => d.person === 'ゆうき').map(d => day(d.date)) },
     { id: 'えみ', name: 'えみ 給料', icon: 'wallet', color: 8, have: dates.filter(d => d.person === 'えみ').map(d => day(d.date)) },
-    { id: 'rakuten', name: '楽天カード', icon: 'card', color: 0, have: months.map(ym) },
-    { id: 'jcb', name: 'JCBカード', icon: 'card', color: 5, have: [] as string[] },
+    { id: 'rakuten', name: '楽天カード', icon: 'card', color: 0, have: months.rakuten.map(ym) },
+    { id: 'jcb', name: 'JCBカード', icon: 'card', color: 5, have: months.jcb.map(ym) },
   ])
   // その人の楽天銀行の口座
   const bankOf = (person: string) => (accounts.find(a => a.name.includes('楽天') && a.name.includes(person)) ?? accounts.find(a => a.type === 'bank'))?.id ?? ''
@@ -53,8 +55,8 @@
     try {
       const r = await readStatement(file)
       msg = ''
-      if (r.kind === 'rakuten') { recat = false; card = r.card }
-      else if (r.kind === 'jcb') msg = 'JCBの明細は、まだ読み取れません'
+      if (r.kind === 'card') { recat = false; card = r.card }
+      else if (r.kind === 'jcb') msg = 'JCBはCSVの明細を選んでください'
       else if (r.kind === 'unknown') msg = '読み取れませんでした'
       else {
         const p = r.pay
@@ -77,7 +79,7 @@
     await reload(); busy = false
   }
   const savePay = () => store(() => savePayslip({ person: pay!.person, payDate: pay!.date, kind: pay!.kind, gross: pay!.gross!, deductions: pay!.ded.map(d => ({ label: d.label || '控除', amount: d.amount })), commute: pay!.commute, workMinutes: pay!.minutes, memo: pay!.memo, accountId: pay!.accountId || null }, $session!.user.id), () => pay = null)
-  const saveCard = () => store(() => replaceRakutenStatement(card!.statement_month, card!.items, recat), () => card = null)
+  const saveCard = () => store(() => replaceRakutenStatement(card!.statement_month, card!.items, recat, card!.card), () => card = null)
 </script>
 
 <div class="hm hm-page" data-stay>
@@ -86,7 +88,7 @@
   {#if failed}<p class="hm-msg">読み込めませんでした</p><button class="hm-link" onclick={reload}>もう一度</button>
   {:else if !ready}<p class="hm-msg">読み込み中…</p>
   {:else}
-    <label class="hm-go hm-file" class:busy>PDFを選ぶ<input type="file" accept="application/pdf" disabled={busy} onchange={choose} /></label>
+    <label class="hm-go hm-file" class:busy>明細を選ぶ<input type="file" accept="application/pdf,text/csv,text/comma-separated-values,application/vnd.ms-excel,.csv,.pdf" disabled={busy} onchange={choose} /></label>
     {#if msg}<p class="hm-msg" style="padding-top:0" role="status">{msg}</p>{/if}
     <h2 class="hm-gh"><span>読み込んだ明細</span></h2>
     <div class="hm-card">
@@ -106,12 +108,13 @@
 
 {#if card}
   {@const c = card}
+  {@const has = months[c.card].includes(c.statement_month)}
   {@const by = Object.entries(c.items.reduce<Record<string, number>>((m, i) => { m[i.category] = (m[i.category] ?? 0) + i.amount; return m }, {})).sort((a, b) => b[1] - a[1])}
   <Sheet title="{ym(c.statement_month)}の請求" onclose={() => card = null}>
-    <div class="hm-big"><PlanIcon icon="card" bg={COLORS[0]} size={76} /><strong>楽天カード</strong><strong class="v">{yen(c.total)}</strong><span>{c.items.length}件</span></div>
+    <div class="hm-big"><PlanIcon icon="card" bg={COLORS[CARDS[c.card].color]} size={76} /><strong>{CARDS[c.card].name}</strong><strong class="v">{yen(c.total)}</strong><span>{c.items.length}件</span>{#if c.stated != null && c.stated !== c.total}<span>明細の請求額は {yen(c.stated)}</span>{/if}</div>
     <div class="hm-card">{#each by as [n, v] (n)}<div class="hm-l"><span>{n}</span><span>{yen(v)}</span></div>{/each}</div>
-    {#if months.includes(c.statement_month)}<div class="hm-card gap"><button class="hm-l src" aria-pressed={recat} onclick={() => recat = !recat}><span>使いみちを自動で決め直す</span><i>{#if recat}<PlanIcon icon="check" size={20} />{/if}</i></button></div>{/if}
-    <button class="hm-go" style="margin-top:20px !important" disabled={busy} onclick={saveCard}>{months.includes(c.statement_month) ? '入れ替える' : '登録する'}</button>
+    {#if has}<div class="hm-card gap"><button class="hm-l src" aria-pressed={recat} onclick={() => recat = !recat}><span>使いみちを自動で決め直す</span><i>{#if recat}<PlanIcon icon="check" size={20} />{/if}</i></button></div>{/if}
+    <button class="hm-go" style="margin-top:20px !important" disabled={busy} onclick={saveCard}>{has ? '入れ替える' : '登録する'}</button>
   </Sheet>
 {/if}
 

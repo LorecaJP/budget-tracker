@@ -1,6 +1,6 @@
 // 新しい画面が読むもの（覚えておく名前をここでそろえる）
 import { cached, load } from '../cache'
-import { getFuyouConfig, listAccounts, listPayslipDates, listRakutenTx, loadFuyou, loadHomeInput, loadTaxData, type FuyouConfig } from '../db'
+import { getFuyouConfig, listAccounts, listCardTx, listPayslipDates, loadFuyou, loadHomeInput, loadTaxData, type FuyouConfig } from '../db'
 import { getMonthStartDay } from '../month'
 import type { Account, RakutenTx } from '../types'
 import type { TaxData } from './tax'
@@ -19,7 +19,7 @@ export const seen = {
 export const read = {
   home: () => load('home', () => loadHomeInput(getMonthStartDay(), todayIso())),
   rakuten: () => load('rakuten', async () => {
-    const t = await listRakutenTx()
+    const t = await listCardTx()
     if (!t.length && seen.rakuten()?.length) throw new Error('カードの明細を読めません')   // 失敗すると空が返るため
     return t
   }),

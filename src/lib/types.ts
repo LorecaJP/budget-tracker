@@ -75,6 +75,7 @@ export interface ScheduledPayment {
 
 // 楽天カード明細（家計簿本体とは別管理の分析用テーブル）
 export interface RakutenTx {
+  card?: 'rakuten' | 'jcb' | null   // どのカードか（cards_jcb.sql。列が無い・空なら楽天）
   id: string
   use_date: string          // 'YYYY-MM-DD'
   merchant: string

@@ -369,29 +369,31 @@ export async function setScheduledStatus(id: string, status: ScheduledStatus) {
 export interface RakutenItemInput {
   use_date: string; merchant: string; amount: number; person: string; category: string
 }
-export async function listRakutenTx(): Promise<RakutenTx[]> {
+export async function listRakutenTx(): Promise<RakutenTx[]> { return (await listCardTx()).filter(t => t.card !== 'jcb') }
+export async function listCardTx(): Promise<RakutenTx[]> {   // 楽天と JCB
   const { data } = await fetchAll<RakutenTx>('rakuten_transactions')   // 表が無ければ空
   return data.sort((a, b) => (a.use_date < b.use_date ? 1 : a.use_date > b.use_date ? -1 : 0))
 }
 // 請求月(statement_month)単位で置き換え（再取込で重複しない）。
 // 既定では手直し済みの店カテゴリを引き継ぐ。recategorize=true なら引き継がず、
 // 取込時の自動分類（parse.ts の最新ルール）で全件を上書きする（ルール更新の反映用）。
-export async function replaceRakutenStatement(statementMonth: string, items: RakutenItemInput[], recategorize = false) {
+export async function replaceRakutenStatement(statementMonth: string, items: RakutenItemInput[], recategorize = false, card: CardId = 'rakuten') {
   const map = new Map<string, string>()
   if (!recategorize) {
     const { data: ex } = await fetchAll<{ merchant: string; category: string }>('rakuten_transactions', 'id, merchant, category')
-    for (const r of ex) map.set(r.merchant, r.category)
+    for (const r of ex) if (r.category !== '分割・リボ') map.set(r.merchant, r.category)   // 分割かどうかは店では決まらない
   }
   // 先に新しい分を入れてから前の分を消す（途中で失敗しても明細が無くならないように）
-  const old = await supabase.from('rakuten_transactions').select('id').eq('statement_month', statementMonth)
+  const old = await supabase.from('rakuten_transactions').select('*').eq('statement_month', statementMonth)
   if (old.error) return old
   const rows = items.map(it => ({
     use_date: it.use_date, merchant: it.merchant, amount: it.amount, person: it.person,
-    category: map.get(it.merchant) ?? it.category, statement_month: statementMonth,
+    category: it.category === '分割・リボ' ? it.category : map.get(it.merchant) ?? it.category, statement_month: statementMonth,
+    ...(card === 'jcb' ? { card } : {}),   // 楽天は列が無くても保存できるように、付けない
   }))
   const ins = await supabase.from('rakuten_transactions').insert(rows)
   if (ins.error) return ins
-  const ids = (old.data as { id: string }[]).map(r => r.id)
+  const ids = (old.data as RakutenTx[]).filter(r => (r.card ?? 'rakuten') === card).map(r => r.id)
   for (let i = 0; i < ids.length; i += 100) { const r = await supabase.from('rakuten_transactions').delete().in('id', ids.slice(i, i + 100)); if (r.error) return r }
   return ins
 }
@@ -508,16 +510,19 @@ export async function loadPlanInput(startDay: number, today: string): Promise<Pl
     supabase.from('accounts').select('*'),
     supabase.from('categories').select('id,name'),
     supabase.from('transactions').select('date,type,amount,category_id,person,source').eq('source', 'ocr'),
-    fetchAll<{ statement_month: string; amount: number }>('rakuten_transactions', 'id,statement_month,amount'),
+    fetchAll<RakutenTx>('rakuten_transactions'),
   ])
   const names = new Map(((catsRes.data ?? []) as { id: string; name: string }[]).map(c => [c.id, c.name]))
   const incomeActuals = netIncomes((txRes.data ?? []) as TxLite[], startDay, c => (c && names.get(c)) || 'その他の収入')
   const accounts = ((accountsRes.data ?? []) as Account[]).map(a => ({ id: a.id, name: a.name, role: a.role ?? 'normal' }))
-  // 楽天カードの請求月ごとの合計（表が無くても空）
-  const cardMap = new Map<string, number>()
-  for (const r of cardRes.data) cardMap.set(r.statement_month, (cardMap.get(r.statement_month) ?? 0) + r.amount)
-  const cardTotals = [...cardMap.entries()].map(([month, amount]) => ({ month, amount }))
-  return { startDay, today, rules, bigs, lines, funds, incomeActuals, accounts, cardTotals }
+  // カードの請求月ごとの合計（表が無くても空）
+  const totals = (card: CardId) => {
+    const m = new Map<string, number>()
+    for (const r of cardRes.data) if ((r.card ?? 'rakuten') === card) m.set(r.statement_month, (m.get(r.statement_month) ?? 0) + r.amount)
+    return [...m].map(([month, amount]) => ({ month, amount }))
+  }
+  const cardTotals = totals('rakuten'), jcbTotals = totals('jcb')
+  return { startDay, today, rules, bigs, lines, funds, incomeActuals, accounts, cardTotals, jcbTotals }
 }
 
 // ---------- 新しいホーム（home.sql） ----------
@@ -534,7 +539,7 @@ export async function loadHomeInput(startDay: number, today: string): Promise<{ 
     accounts,
     inp: {
       ...plan, bigs: withTaxItems(plan.bigs, links), links,
-      cards: { totals: (plan.cardTotals ?? []).map(t => ({ ...t, card: 'rakuten' as const })), ...extra },
+      cards: { totals: [...(plan.cardTotals ?? []).map(t => ({ ...t, card: 'rakuten' as const })), ...(plan.jcbTotals ?? []).map(t => ({ ...t, card: 'jcb' as const }))], ...extra },
       divisions: Object.fromEntries(cats.map(c => [c.id, c.division])),
       pots: (pots.data ?? []) as PotAmount[],
       savings: s && s.balance != null ? { accountId: s.id, balance: s.balance, date: s.balance_date ?? null } : null,

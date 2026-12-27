@@ -56,10 +56,10 @@ export const extraIn = (d: CardData, card: CardId, month: string) => d.installme
 export function billed(d: CardData, card: CardId, month: string): number | null {
   return d.totals.find(t => t.card === card && t.month === month)?.amount ?? d.months.find(m => m.card === card && m.month === month)?.billed ?? null
 }
-// 直近3回の請求の平均
+// 直近3回の請求の平均（分割・リボの分は別に足すので除く）
 export function average(d: CardData, card: CardId, month: string): number | null {
   const ms = [...new Set([...d.totals, ...d.months.filter(m => m.billed != null)].filter(t => t.card === card && t.month < month).map(t => t.month))].sort().reverse().slice(0, 3)
-  return ms.length ? Math.round(ms.reduce((s, m) => s + billed(d, card, m)!, 0) / ms.length) : null
+  return ms.length ? Math.round(ms.reduce((s, m) => s + billed(d, card, m)! - extraIn(d, card, m), 0) / ms.length) : null
 }
 // まだ請求が決まっていない月の見込み：今日までに使った額 ＋ 残りの日数ぶんの平均 ＋ 分割・リボ
 export function usedForecast(d: CardData, card: CardId, month: string, usual: number | null): number | null {

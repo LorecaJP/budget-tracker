@@ -18,7 +18,7 @@
   import { comma, num, todayIso, yen } from '../../lib/plan/ui'
 
   // 使いみち（場所は固定）。名前は rakuten/parse.ts の RAKUTEN_CATEGORIES と同じ
-  const USES = ([['食・カフェ', 'food', 1], ['娯楽・サブスク', 'tv', 7], ['レジャー・旅行', 'plane', 5], ['交通', 'train', 4], ['買い物', 'bag', 8], ['通信・公共', 'wifi', 6], ['健康・会費', 'heart', 3], ['チャージ・電子マネー', 'wallet', 9], ['その他', 'star', 10]] as const).map(([name, icon, color]) => ({ name, icon, color }))
+  const USES = ([['食・カフェ', 'food', 1], ['娯楽・サブスク', 'tv', 7], ['レジャー・旅行', 'plane', 5], ['交通', 'train', 4], ['買い物', 'bag', 8], ['通信・公共', 'wifi', 6], ['健康・会費', 'heart', 3], ['チャージ・電子マネー', 'wallet', 9], ['その他', 'star', 10], ['分割・リボ', 'cal2', 11]] as const).map(([name, icon, color]) => ({ name, icon, color }))
   const useOf = (c: string) => USES.findIndex(u => u.name === c || (u.icon === 'wallet' && /チャージ/.test(c)))
 
   const startDay = getMonthStartDay(), today = todayIso(), currentKey = periodOfDate(today, startDay), lastKey = shiftKey(currentKey, 1)
@@ -51,16 +51,18 @@
   const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`
   const data = $derived(inp?.cards ?? { totals: [], months: [], installments: [] })
   const cards = $derived(pick === 'all' ? CARD_IDS : [pick])
-  const firstKey = $derived([...data.totals.map(t => t.month), currentKey].reduce((a, b) => (a < b ? a : b)))
+  const firstKey = $derived([...data.totals.map(t => billMonth(t.card, t.month, startDay) === t.month ? t.month : shiftKey(t.month, -1)), currentKey].reduce((a, b) => (a < b ? a : b)))
   const views = $derived(inp ? cards.map(c => cardView(inp!, c, key)) : [])
   const total = $derived(views.reduce((s, v) => s + (v.amount ?? 0), 0))
   const approx = $derived(views.some(v => v.approx && v.amount != null))
   const amt = (v: { amount: number | null; approx: boolean }) => (v.amount == null ? '―' : (v.approx ? '約' : '') + yen(v.amount))
-  const txIn = (k: string) => (cards.includes('rakuten') ? txs.filter(t => t.statement_month === billMonth('rakuten', k, startDay)) : [])
+  const txIn = (k: string) => txs.filter(t => { const c = t.card ?? 'rakuten'; return cards.includes(c) && t.statement_month === billMonth(c, k, startDay) })
   const used = (l: RakutenTx[]) => USES.map((u, n) => ({ ...u, n, amount: l.filter(t => (useOf(t.category) < 0 ? 8 : useOf(t.category)) === n).reduce((s, t) => s + t.amount, 0) }))
   const uses = $derived(used(txIn(key)).filter(u => u.amount > 0))
   // 選んでいるカード全部の明細がある時だけ、使いみちの円。無ければカードごとの円
-  const byUse = $derived(uses.length > 0 && views.every(v => !v.amount || (v.card === 'rakuten' && !v.approx)))
+  const byUse = $derived(uses.length > 0 && views.every(v => !v.amount || data.totals.some(t => t.card === v.card && t.month === v.month)))
+  // 片方のカードしか明細が無い時は、見出しにカードの名前を付ける
+  const useCards = $derived([...new Set(txIn(key).map(t => t.card ?? 'rakuten'))])
   const ring = $derived.by(() => {
     if (byUse) {
       const P = uses.map((u): Part & { n: number } => ({ id: `u${u.n}`, name: u.name, amount: u.amount, icon: u.icon, bg: COLORS[u.color], row: u.n >> 1, n: u.n }))
@@ -128,7 +130,7 @@
     {@const box = view === 'grid' ? 'hm-grid' : 'hm-card'}
     <div class={box}>{#each views as v (v.card)}{@render row('card', CARDS[v.card].color, CARDS[v.card].name, md(v.date), amt(v), () => sheet = { t: 'card', card: v.card })}{/each}</div>
     {#if uses.length}
-      <h2 class="hm-gh"><span>使いみち{pick === 'all' ? '（楽天）' : ''}</span>{yen(uses.reduce((s, u) => s + u.amount, 0))}</h2>
+      <h2 class="hm-gh"><span>使いみち{pick === 'all' && useCards.length === 1 ? `（${CARDS[useCards[0]].short}）` : ''}</span>{yen(uses.reduce((s, u) => s + u.amount, 0))}</h2>
       <div class={box}>{#each [...uses].sort((a, b) => b.amount - a.amount) as u (u.n)}{@render row(u.icon, u.color, u.name, '', yen(u.amount), () => sheet = { t: 'use', n: u.n })}{/each}</div>
     {/if}
     <h2 class="hm-gh"><span>分割・リボ</span>{yen(insts.reduce((s, i) => s + i.rest, 0))}</h2>
@@ -165,7 +167,7 @@
       <div class="hm-card gap end">{#each prev3 as k (k)}{@render line(title(k), txIn(k).length ? yen(used(txIn(k))[s.n].amount) : '―')}{/each}</div>
     {:else if s.t === 'store'}
       <div class="hm-big"><strong>{s.store}</strong></div>
-      <div class="hm-card end">{#each USES as u, n (u.name)}<button class="hm-l src" aria-pressed={s.n === n} disabled={busy} onclick={async () => { if (await save(() => updateRakutenCategoryByMerchant(s.store, u.icon === 'wallet' ? 'チャージ・電子マネー' : u.name))) sheet = { t: 'store', n, store: s.store } }}><PlanIcon icon={u.icon} bg={COLORS[u.color]} size={30} /><span>{u.name}</span><i>{#if s.n === n}<PlanIcon icon="check" size={20} />{/if}</i></button>{/each}</div>
+      <div class="hm-card end">{#each USES.slice(0, 9) as u, n (u.name)}<button class="hm-l src" aria-pressed={s.n === n} disabled={busy} onclick={async () => { if (await save(() => updateRakutenCategoryByMerchant(s.store, u.icon === 'wallet' ? 'チャージ・電子マネー' : u.name))) sheet = { t: 'store', n, store: s.store } }}><PlanIcon icon={u.icon} bg={COLORS[u.color]} size={30} /><span>{u.name}</span><i>{#if s.n === n}<PlanIcon icon="check" size={20} />{/if}</i></button>{/each}</div>
     {:else if s.t === 'inst'}
       {@const i = insts.find(i => i.x.id === s.id)}
       {#if i}
