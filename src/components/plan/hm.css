@@ -8,7 +8,7 @@
 .content:has(> .hm) { background: light-dark(#F2F2F7, #000); color-scheme: light dark; }   /* 上の余白（ノッチの所）も同じ色に */
 .hm.hm-page { margin: 0 -16px; min-height: 100%; background: var(--h-bg); padding-bottom: 24px; }
 .hm :is(button, input, select) { font: inherit; color: inherit; outline: none; -webkit-tap-highlight-color: transparent; letter-spacing: inherit; }
-.hm button { appearance: none; border: 0; background: none; padding: 0; margin: 0; cursor: pointer; text-align: left; }
+.hm button { appearance: none; border: 0; background: none; padding: 0; margin: 0; cursor: pointer; text-align: left; touch-action: manipulation; }
 .hm button:disabled { cursor: default; }
 .hm-msg { text-align: center; padding: 48px 20px 8px; margin: 0; }
 .hm-head { display: flex; align-items: center; min-height: 52px; padding: 4px 8px 0 20px; }
@@ -65,7 +65,7 @@
 .hm-dock small { display: block; font-size: 13px; white-space: nowrap; } .hm-dock b { display: block; font-size: clamp(13px, 3.75vw, 15px); font-weight: 600; white-space: nowrap; letter-spacing: -.02em; }
 .hm-dock .hot { background: var(--r); color: #fff; }
 .hm-fly { position: fixed; z-index: 61; pointer-events: none; display: flex; gap: 14px; align-items: center; max-width: 220px; box-sizing: border-box; background: var(--h-card); border-radius: 16px; padding: 12px 16px 12px 14px; box-shadow: 0 14px 36px #0006; font-size: 14px; } .hm-fly b { display: block; font-size: 19px; }
-.hm-toast { position: fixed; left: 50%; bottom: calc(80px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 70; background: light-dark(#1c1c1e, #e5e5ea); color: light-dark(#fff, #000); border-radius: 22px; padding: 10px 18px; font-size: 15px; white-space: nowrap; }
+.hm-toast { position: fixed; left: 50%; bottom: calc(80px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 70; right: auto; top: auto; margin: 0; border: 0; pointer-events: none; background: light-dark(#1c1c1e, #e5e5ea); color: light-dark(#fff, #000); border-radius: 22px; padding: 10px 18px; font-size: 15px; white-space: nowrap; }
 
 .hm-dlg { border: 0; padding: 0; margin: auto auto 0; width: 100%; max-width: 560px; max-height: 92%; overflow-y: auto; overscroll-behavior: contain; border-radius: 14px 14px 0 0; background: var(--h-bg); outline: none; }
 .hm-dlg::backdrop { background: #0007; }
@@ -129,3 +129,4 @@
 .hm-tms { display: flex; align-items: center; gap: 8px; margin-top: 12px; } .hm-tms input { flex: 1; min-width: 0; min-height: 46px; box-sizing: border-box; border: 0; border-radius: 11px; background: var(--h-seg); text-align: center; appearance: none; -webkit-appearance: none; }
 .hm-day .hm-del { margin: 8px 0 -8px !important; }
 .hm-file { display: flex; align-items: center; justify-content: center; box-sizing: border-box; cursor: pointer; } .hm-file input { position: absolute; opacity: 0; width: 1px; height: 1px; } .hm-file.busy { opacity: .35; }
+.hm-del.sure { font-weight: 700 !important; }

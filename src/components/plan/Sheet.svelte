@@ -2,6 +2,7 @@
   // 下から出る画面（共通）。開いている間、後ろは動かさない
   import { onMount, type Snippet } from 'svelte'
   import './hm.css'
+  import { commit } from '../../lib/plan/live'
   let { title = '', onclose, onback, children }: { title?: string; onclose: () => void; onback?: () => void; children: Snippet } = $props()
   let dlg: HTMLDialogElement
   onMount(() => {
@@ -12,8 +13,8 @@
   })
 </script>
 
-<dialog class="hm hm-dlg" bind:this={dlg} {onclose} onclick={e => { if (e.target === dlg && e.clientY < dlg.getBoundingClientRect().top) dlg.close() }}>
+<dialog class="hm hm-dlg" bind:this={dlg} oncancel={commit} {onclose} onclick={e => { if (e.target === dlg && e.clientY < dlg.getBoundingClientRect().top) { commit(); dlg.close() } }}>
   <!-- svelte-ignore a11y_autofocus -->
-  <div class="hm-top"><button onclick={() => onback ? onback() : dlg.close()}>{onback ? '戻る' : '閉じる'}</button><b>{title}</b><span></span></div>
+  <div class="hm-top"><button onclick={() => { commit(); if (onback) onback(); else dlg.close() }}>{onback ? '戻る' : '閉じる'}</button><b>{title}</b><span></span></div>
   {@render children()}
 </dialog>

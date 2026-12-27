@@ -2,10 +2,11 @@
   // 口座：残高（手で入れる）と、給料から移す額（給料が入る口座のほかに、その月の給料で払うものの合計）
   import { onMount } from 'svelte'
   import './hm.css'
+  import Toast from './Toast.svelte'
+  import { live, queue, resync, sync } from '../../lib/plan/live'
   import { read, seen } from '../../lib/plan/load'
   import PlanIcon from './PlanIcon.svelte'
   import Sheet from './Sheet.svelte'
-  import { portal } from '../../lib/portal'
   import { getMonthStartDay } from '../../lib/month'
   import { setAccountBalance, setAccountRole, setSavingsAccount, upsertAccount } from '../../lib/db'
   import { homeItems, needOf, salaryAccount, sumOf, type HomeInput } from '../../lib/plan/home'
@@ -22,14 +23,14 @@
   async function reload() {
     try { const r = await read.home(); inp = r.inp; accounts = r.accounts; failed = false } catch (e) { console.error(e); failed = !inp; if (inp) flash('読み込めませんでした') }
   }
-  onMount(reload)
+  onMount(() => live(reload))
   function flash(t: string) { toast = t; setTimeout(() => { if (toast === t) toast = '' }, 2600) }
-  async function save(f: () => PromiseLike<{ error: unknown }>) {
-    if (busy) return
+  const turn = queue()
+  const save = (f: () => PromiseLike<{ error: unknown }>) => turn(async () => {
     busy = true
-    try { const { error } = await f(); if (error) throw error } catch (e) { console.error(e); flash('保存できませんでした') }
-    await reload(); busy = false
-  }
+    try { const { error } = await f(); if (error) throw error } catch (e) { console.error(e); flash('保存できませんでした'); resync() }
+    await reload(); busy = false; resync()
+  })
   const items = $derived(inp ? homeItems(inp, key) : [])
   const salary = $derived(salaryAccount(accounts))
   const roleOf = (a: Account): AccountRole => (a.id === salary?.id ? 'salary' : a.role === 'savings' ? 'savings' : 'normal')
@@ -57,16 +58,16 @@
     {/if}
   {/if}
 </div>
-{#if toast}<div class="hm hm-toast" use:portal role="status">{toast}</div>{/if}
+<Toast text={toast} />
 
 {#if cur}
   {@const a = accounts.find(a => a.id === cur)!}
   {@const l = items.filter(i => i.accountId === a.id)}
   <Sheet title={a.name} onclose={() => cur = null}>
     <div class="hm-card">
-      <div class="hm-f"><label for="ac-b">残高</label><input id="ac-b" inputmode="numeric" autocomplete="off" placeholder="0" value={comma(a.balance)} onchange={e => { const v = num(e.currentTarget.value); save(() => setAccountBalance(a.id, v, v == null ? null : today)) }} /><span>円</span></div>
-      <div class="hm-f"><label for="ac-r">使い方</label><select id="ac-r" value={roleOf(a)} onchange={e => setRole(a, e.currentTarget.value as AccountRole)}>{#each Object.entries(ROLE) as [k, n] (k)}<option value={k}>{n}</option>{/each}</select></div>
-      <div class="hm-f"><label for="ac-n">名前</label><input id="ac-n" autocomplete="off" value={a.name} onchange={e => { const v = e.currentTarget.value.trim(); if (v) save(() => upsertAccount({ id: a.id, name: v })) }} /></div>
+      <div class="hm-f"><label for="ac-b">残高</label><input id="ac-b" inputmode="numeric" autocomplete="off" placeholder="0" use:sync={comma(a.balance)} onchange={e => { const v = num(e.currentTarget.value), id = a.id; save(() => setAccountBalance(id, v, v == null ? null : today)) }} /><span>円</span></div>
+      <div class="hm-f"><label for="ac-r">使い方</label><select id="ac-r" use:sync={roleOf(a)} onchange={e => setRole(a, e.currentTarget.value as AccountRole)}>{#each Object.entries(ROLE) as [k, n] (k)}<option value={k}>{n}</option>{/each}</select></div>
+      <div class="hm-f"><label for="ac-n">名前</label><input id="ac-n" autocomplete="off" use:sync={a.name} onchange={e => { const v = e.currentTarget.value.trim(); const id = a.id; if (v) save(() => upsertAccount({ id, name: v })); else resync() }} /></div>
     </div>
     {#if l.length}
       <h2 class="hm-gh"><span>{title}</span>{yen(sumOf(l))}</h2>

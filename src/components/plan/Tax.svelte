@@ -2,10 +2,11 @@
   // 税金：年末調整（2人分）・ふるさと納税・住民税。計算は src/lib/plan/tax.ts。戻る額・ふるさと納税は低めの額をホームと特別費へつなぐ
   import { onMount } from 'svelte'
   import './hm.css'
+  import Toast from './Toast.svelte'
+  import { live, queue, resync, sync } from '../../lib/plan/live'
   import { read, seen } from '../../lib/plan/load'
   import PlanIcon from './PlanIcon.svelte'
   import Sheet from './Sheet.svelte'
-  import { portal } from '../../lib/portal'
   import { saveTaxInput, type FuyouConfig } from '../../lib/db'
   import { amountOf, calc, emiRefund, linksOf, valuesOf, type Scenario, type TaxData, type TaxKind } from '../../lib/plan/tax'
   import { cellsOf, type FuyouCfg, type FuyouData } from '../../lib/plan/fuyou'
@@ -27,14 +28,14 @@
     try { const [t, f] = await Promise.all([read.tax(), read.fuyou()]); d = t; fu = fuOf(f); failed = false }
     catch (e) { console.error(e); failed = !d; if (d) flash('読み込めませんでした') }
   }
-  onMount(reload)
+  onMount(() => live(reload))
   function flash(t: string) { toast = t; setTimeout(() => { if (toast === t) toast = '' }, 2600) }
-  async function save(kind: TaxKind, patch: Parameters<typeof saveTaxInput>[2], y = year) {
-    if (busy) return
+  const turn = queue()
+  const save = (kind: TaxKind, patch: Parameters<typeof saveTaxInput>[2], y = year) => turn(async () => {
     busy = true
-    try { const { error } = await saveTaxInput(y, kind, patch); if (error) throw error } catch (e) { console.error(e); flash('保存できませんでした') }
-    await reload(); busy = false
-  }
+    try { const { error } = await saveTaxInput(y, kind, patch); if (error) throw error } catch (e) { console.error(e); flash('保存できませんでした'); resync() }
+    await reload(); busy = false; resync()
+  })
   const SC = ['低め', 'いつも通り', '高め']
   const ROWS: { k: TaxKind; name: string; day: string }[] = [
     { k: 'base', name: '毎月の給料', day: '毎月25日' }, { k: 'jan', name: '1月の歩合', day: '1月25日' }, { k: 'mar', name: '3月のボーナス', day: '3月25日' },
@@ -85,16 +86,16 @@
     <h2 class="hm-gh"><span>住民税（毎月）</span></h2>
     <div class="hm-card">
       {#each resident as r (r.t)}<div class="hm-l"><span>{r.t}</span><span>{r.sure ? '' : '約'}{yen(r.v)}</span></div>{/each}
-      <div class="hm-f"><label for="tx-t">{year - 1}年の年収</label><input id="tx-t" inputmode="numeric" autocomplete="off" placeholder={comma(calc(d, year - 1, 1).gross)} value={comma(input('total', year - 1)?.actual)} onchange={e => save('total', { actual: num(e.currentTarget.value) }, year - 1)} /><span>円</span></div>
+      <div class="hm-f"><label for="tx-t">{year - 1}年の年収</label><input id="tx-t" inputmode="numeric" autocomplete="off" placeholder={comma(calc(d, year - 1, 1).gross)} use:sync={comma(input('total', year - 1)?.actual)} onchange={e => save('total', { actual: num(e.currentTarget.value) }, year - 1)} /><span>円</span></div>
     </div>
     <h2 class="hm-gh"><span>控除</span></h2>
     <div class="hm-card">
       <div class="hm-l"><span>配偶者控除</span><span>380,000円</span></div>
-      <div class="hm-f"><label for="tx-i">生命保険料控除</label><input id="tx-i" inputmode="numeric" autocomplete="off" placeholder="0" value={comma(input('insurance')?.actual)} onchange={e => save('insurance', { actual: num(e.currentTarget.value) })} /><span>円</span></div>
+      <div class="hm-f"><label for="tx-i">生命保険料控除</label><input id="tx-i" inputmode="numeric" autocomplete="off" placeholder="0" use:sync={comma(input('insurance')?.actual)} onchange={e => save('insurance', { actual: num(e.currentTarget.value) })} /><span>円</span></div>
     </div>
   {/if}
 </div>
-{#if toast}<div class="hm hm-toast" use:portal role="status">{toast}</div>{/if}
+<Toast text={toast} />
 
 {#if cur && d}
   {@const k = cur}
@@ -103,8 +104,8 @@
   {@const now = amountOf(d, year, k, sc)}
   {@const i = input(k)}
   <Sheet title={r.name} onclose={() => cur = null}>
-    <div class="hm-card">{#each ['low', 'normal', 'high'] as const as f, n (f)}<div class="hm-f"><label for="tv-{f}">{SC[n]}</label><input id="tv-{f}" inputmode="numeric" autocomplete="off" placeholder={comma(v[n])} value={comma(i?.[f])} onchange={e => save(k, { [f]: num(e.currentTarget.value) })} /><span>円</span></div>{/each}</div>
-    {#if k !== 'base'}<div class="hm-card gap"><div class="hm-f"><label for="tv-ok">支給額</label><input id="tv-ok" inputmode="numeric" autocomplete="off" disabled={now.sure && !now.none && i?.actual == null} placeholder="まだ" value={now.sure && !now.none ? comma(now.amount) : ''} onchange={e => save(k, { actual: num(e.currentTarget.value) })} /><span>円</span></div></div>{/if}
+    <div class="hm-card">{#each ['low', 'normal', 'high'] as const as f, n (f)}<div class="hm-f"><label for="tv-{f}">{SC[n]}</label><input id="tv-{f}" inputmode="numeric" autocomplete="off" placeholder={comma(v[n])} use:sync={comma(i?.[f])} onchange={e => save(k, { [f]: num(e.currentTarget.value) })} /><span>円</span></div>{/each}</div>
+    {#if k !== 'base'}<div class="hm-card gap"><div class="hm-f"><label for="tv-ok">支給額</label><input id="tv-ok" inputmode="numeric" autocomplete="off" disabled={now.sure && !now.none && i?.actual == null} placeholder="まだ" use:sync={now.sure && !now.none ? comma(now.amount) : ''} onchange={e => save(k, { actual: num(e.currentTarget.value) })} /><span>円</span></div></div>{/if}
     {#if k === 'jan' || k === 'jul'}<div class="hm-card gap"><button class="hm-l src" aria-pressed={!!i?.none} disabled={busy} onclick={() => save(k, { none: !i?.none })}><span>なし</span><i>{#if i?.none}<PlanIcon icon="check" size={20} />{/if}</i></button></div>{/if}
     <div class="hm-end"></div>
   </Sheet>

@@ -5,6 +5,9 @@
   import { setMonthStartDay } from './lib/month'
   import { clearCache } from './lib/cache'
   import { prefetch } from './lib/plan/load'
+  import { place } from './lib/plan/live'
+  import { todayIso } from './lib/plan/ui'
+  import { onMount, tick } from 'svelte'
   import Auth from './components/Auth.svelte'
   import Home from './components/Home.svelte'
   import HomeMonth from './components/plan/HomeMonth.svelte'
@@ -32,7 +35,7 @@
 
   $effect(() => {
     const s = $session
-    if (!s) clearCache()
+    if (!s) { clearCache(); forget(); booted = ready = false; membership = null; tab = 'home' }   // 次に別の人が入っても、前の人のタブを出さない
     if (s && !booted) { booted = true; boot(s.user.id) }
   })
 
@@ -40,9 +43,9 @@
   // 失敗しても既定（25日始まり）で必ず描画に進む。
   async function boot(userId: string) {
     try {
-      membership = await getMyMembership(userId)        // 未連携(=単一ユーザー)なら null → 全画面表示
+      const [m, st] = await Promise.all([getMyMembership(userId), getSettings()])
+      membership = m                                    // 未連携(=単一ユーザー)なら null → 全画面表示
       if (membership?.person === 'えみ') tab = 'fuyou'  // えみは扶養をトップに
-      const st = await getSettings()
       if (st?.month_start_day) setMonthStartDay(st.month_start_day)
       // えみ（member）では初期データを投入しない（世帯データと重複するため）。owner/未連携のみシード。
       if (!membership || membership.role === 'owner') await ensureSeed(userId)
@@ -69,6 +72,32 @@
   // 新しい画面では、えみは扶養と「その他」（設定だけ）。収入・カード・口座・税金は見せない
   const tabIds = $derived(newUi ? (isEmi ? (['fuyou', 'etc'] as Tab[]) : TABS_NEW) : isEmi ? TABS_EMI : TABS_FULL)
   let again = $state(0)   // 同じタブをもう一度押したら、最初の画面に戻す
+
+  // タブごとに、見ていた位置（スクロール）と月を覚えておく
+  const scroll: Partial<Record<Tab, number>> = {}
+  let content = $state<HTMLElement | null>(null)
+  function forget(id?: Tab) { for (const k of id ? [id] : Object.keys({ ...place, ...scroll })) { delete place[k]; delete scroll[k as Tab] } }
+  async function openTab(id: Tab) {
+    if (tab === id) { forget(id); again++ } else { if (content) scroll[tab] = content.scrollTop; tab = id }
+    await tick()
+    if (content) content.scrollTop = scroll[id] ?? 0
+  }
+
+  // アプリに戻った時：日付が変わっていたら今日の画面にする。新しい版が届いていたら入れ替える
+  onMount(() => {
+    let day = todayIso(), fresh = false
+    const sw = navigator.serviceWorker, had = !!sw?.controller
+    const idle = () => !document.querySelector('dialog[open], .modal-backdrop, [data-stay]') && !document.activeElement?.matches('input, select, textarea')
+    const swap = () => { fresh = had }
+    const seen = () => {
+      if (fresh && idle()) { location.reload(); return }
+      if (document.visibilityState !== 'visible') return
+      sw?.getRegistration().then(r => r?.update()).catch(() => {})
+      if (day !== todayIso() && idle()) { day = todayIso(); forget(); again++ }
+    }
+    sw?.addEventListener('controllerchange', swap); document.addEventListener('visibilitychange', seen)
+    return () => { sw?.removeEventListener('controllerchange', swap); document.removeEventListener('visibilitychange', seen) }
+  })
 </script>
 
 {#snippet tabIcon(id: Tab)}
@@ -93,7 +122,7 @@
   <Auth />
 {:else}
   <div class="app">
-    <main class="content">
+    <main class="content" bind:this={content}>
       {#if !ready}
         <p class="boot">読み込み中…</p>
       {:else}
@@ -120,7 +149,7 @@
 
     <nav class="tabbar" class:ios={newUi}>
       {#each tabIds as id}
-        <button class="tab {tab === id ? 'active' : ''}" onclick={() => { if (tab === id) again++; tab = id }}>
+        <button class="tab {tab === id ? 'active' : ''}" onclick={() => openTab(id)}>
           {#if newUi}<span class="tab-ic"><PlanIcon icon={NEW_ICON[id] ?? 'star'} size={26} /></span>{:else}{@render tabIcon(id)}{/if}
           <span class="tab-label">{TAB_LABELS[id]}</span>
         </button>
