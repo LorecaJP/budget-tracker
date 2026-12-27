@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { BigPayment, PlanLine, PlanRule } from './allocation'
+import { netIncomes, type BigPayment, type PlanLine, type PlanRule } from './allocation'
 import { byAccount, bonusMonth, homeItems, occurrences, parseQuick, potsOf, ringOf, RING, salaryOf, withTaxItems, type HomeInput } from './home'
 
 const rule = (id: string, o: Partial<PlanRule> = {}): PlanRule => ({ id, name: id, direction: 'out', amount: 1000, due_day: 27, account_id: null, category_id: null, ...o })
@@ -119,5 +119,10 @@ describe('カードと税金のつなぎ', () => {
     const row = { ...t[0], id: 'z', budget_amount: 0 }
     expect(withTaxItems([row], links)).toMatchObject([{ id: 'z', budget_amount: 40000 }])
     expect(homeItems({ ...i, bigs: withTaxItems([{ ...row, actual_amount: 0 }], links) }, '2027-11').filter(x => x.kind === 'big')).toEqual([])
+  })
+  it('年末調整で戻った額が明細にあれば、臨時収入に確定として出す', () => {
+    const acts = netIncomes([{ date: '2026-12-25', type: 'income', amount: 340000, category_id: 'a', person: 'ゆうき', source: 'ocr' }, { date: '2026-12-25', type: 'income', amount: 200000, category_id: null, person: 'ゆうき', source: 'ocr' }, { date: '2026-12-25', type: 'expense', amount: 80000, category_id: 't', person: 'ゆうき', source: 'ocr' }], 25, c => (c ? 'ゆうき給料' : 'その他の収入'))
+    const p = potsOf(inp({ incomeActuals: acts, links: { refunds: [{ month: '2026-12', amount: 9 }], items: [], residentNow: null, residentSteps: [] } }), '2026-12')
+    expect(p.salary.total).toBe(260000); expect(p.extra).toMatchObject({ total: 200000, estimated: false })
   })
 })

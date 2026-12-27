@@ -216,7 +216,9 @@ export function potsOf(inp: HomeInput, key: string): Record<Source, Pot> {
   const bPrev = bonusActs.filter(a => keyDiff(a.period_month, bk) > 0).sort((a, b) => keyDiff(a.period_month, b.period_month))[0]
   const bm = manual(bk, 'bonus') ?? (bNow.length ? sumOf(bNow) : undefined)
   // 貯金：残高を入れた日より後に払うもの（1年と少し先まで）を引く。見ている月では変わらない
-  const refund = inp.links?.refunds.find(r => r.month === key)?.amount   // 年末調整で戻る額（低め）
+  // 年末調整で戻る額：明細にあればその額、無ければ見込み（低め）
+  const backs = inp.incomeActuals.filter(a => a.period_month === key && a.category_id == null), back = backs.length ? sumOf(backs) : undefined
+  const refund = back ?? inp.links?.refunds.find(r => r.month === key)?.amount
   const cur = periodOfDate(inp.today, inp.startDay)
   const from = inp.savings?.date ? periodOfDate(inp.savings.date, inp.startDay) : cur
   const savItems = pick(range(from, shiftKey(cur, 13)), 'savings').filter(x => !inp.savings?.date || !x.item.date || x.item.date > inp.savings.date)
@@ -224,7 +226,7 @@ export function potsOf(inp: HomeInput, key: string): Record<Source, Pot> {
     salary: make('salary', sm ?? sal.total, sm == null && sal.estimated, key, pick([key], 'salary')),
     savings: make('savings', inp.savings?.balance ?? null, false, key, savItems),
     bonus: make('bonus', bm ?? bPrev?.amount ?? null, bm == null && bPrev != null, bk, pick(range(bk, shiftKey(bk, 5)), 'bonus')),
-    extra: make('extra', manual(key, 'extra') ?? refund ?? null, manual(key, 'extra') == null && refund != null, key, pick([key], 'extra')),
+    extra: make('extra', manual(key, 'extra') ?? refund ?? null, manual(key, 'extra') == null && refund != null && back == null, key, pick([key], 'extra')),
   }
 }
 function range(a: string, b: string): string[] {

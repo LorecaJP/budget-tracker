@@ -40,9 +40,15 @@ describe('税金', () => {
   it('つなぐもの：戻る額は12月度、ふるさと納税は12月、12月の明細が入ったら出さない', () => {
     const d: TaxData = { ...base, yuuki: [pay('2026-08', 330000, { resident: 29800 })] }
     const l = linksOf(d, '2026-12-27')
-    expect(l.items.filter(i => i.taxKey.startsWith('furusato')).map(i => i.year)).toEqual([2027])
+    expect(l.items.filter(i => i.taxKey.startsWith('furusato')).map(i => [i.year, i.day])).toEqual([[2026, 31], [2027, 20]])
     expect(l.residentNow).toEqual({ month: '2026-08', amount: 29800 }); expect(l.residentSteps[0].from).toBe('2027-06')
     expect(linksOf({ ...d, yuuki: [...d.yuuki, pay('2026-12', 330000)] }, '2026-12-27').refunds.some(r => r.month === '2026-12')).toBe(false)
     expect(linksOf({ yuuki: [], emi: [], inputs: [] }, '2026-12-27').items).toEqual([])
+  })
+  it('1年分の明細がそろうと、年末調整の結果と1円まで同じになる（決まりどおりに手で計算した数字）', () => {
+    // 年収 6,001,200円 → 4,000円の倍数で 6,000,000 → 所得 4,360,000。社会保険 720,000・基礎 1,040,000・配偶者 380,000・生命保険 40,000 → 2,180,000 × 10% − 97,500 = 120,500 × 1.021 → 123,000
+    const yuuki = Array.from({ length: 12 }, (_, i) => pay(`2026-${String(i + 1).padStart(2, '0')}`, 500100 + 10000, { commute: 10000, si: 60000, tax: 20001 }))
+    const r = calc({ yuuki, emi: [], inputs: [{ ...inp('insurance', null), year: 2026, actual: 40000 }] }, 2026, 0)
+    expect(r).toMatchObject({ gross: 6001200, withheld: 240012, tax: 123000, diff: 117012 })
   })
 })
