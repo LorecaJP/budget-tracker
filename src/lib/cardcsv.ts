@@ -8,6 +8,7 @@ export interface ParsedCard {
   items: RakutenItem[]
   total: number
   stated: number | null          // 明細に書いてある請求額（確かめ用。無ければ null）
+  prepaid?: number               // JCB：引き落としの前に払い終えた分（total に入っている。stated には入っていない）
   later?: { month: string; amount: number; count: number }[]   // JCB：スキップ払いに変えて、先の月に払う分（手数料こみ）
 }
 export const SPLIT = '分割・リボ'
@@ -44,15 +45,19 @@ export function parseCardCsv(text: string): ParsedCard | null {
   const pay = isoDay(rows.find(r => r.some(c => c.includes('今回のお支払日')))?.at(-1))
   const j = rows.findIndex(r => r.some(c => c.includes('お支払い金額')) && r.some(c => c.includes('ご利用先')))
   if (pay && j >= 0) {
-    const h = rows[j], D = col(h, /ご利用日/), M = col(h, /ご利用先/), P = col(h, /支払区分/), A = col(h, /お支払い金額/)
+    const h = rows[j], D = col(h, /ご利用日/), M = col(h, /ご利用先/), P = col(h, /支払区分/), A = col(h, /お支払い金額/), G = col(h, /^ご利用金額/), X = col(h, /訂正サイン/), N = col(h, /摘要/)
+    // 支払いの額が空で、取り消しでもスキップ払いでもない行は、引き落としの前に払い終えた買い物（オーナーに確認済み）
+    const early = (r: string[]) => money(r[A]) == null && !!isoDay(r[D]) && !(r[X] ?? '').trim() && !/支払\d{4}年/.test((r[N] ?? '').normalize('NFKC'))
+    let prepaid = 0
     const items = rows.slice(j + 1).flatMap((r): RakutenItem[] => {
-      const amount = money(r[A]), merchant = shop(r[M])
+      const paid = early(r), amount = money(r[paid ? G : A]), merchant = shop(r[M])
       if (!amount || !merchant) return []
+      if (paid) prepaid += amount
       const how = (r[P] ?? '').normalize('NFKC').trim()   // 1＝1回、2＝2回、3以上＝分割、S＝スキップ払い
       return [{ use_date: isoDay(r[D]) ?? pay, merchant, amount, person: '本人', category: /リボ/.test(how) || Number(how) >= 3 ? SPLIT : categorize(merchant) }]
     })
     // 摘要の「支払２０２７年０３月…支払総額５３０円」
-    const N = col(h, /摘要/), later = new Map<string, { month: string; amount: number; count: number }>()
+    const later = new Map<string, { month: string; amount: number; count: number }>()
     for (const r of rows.slice(j + 1)) {
       const m = money(r[A]) == null && (r[N] ?? '').normalize('NFKC').match(/支払(\d{4})年(\d{1,2})月[\s\S]*?支払総額([\d,]+)円/)
       if (!m) continue
@@ -60,7 +65,7 @@ export function parseCardCsv(text: string): ParsedCard | null {
       later.set(month, { month, amount: x.amount + money(m[3])!, count: x.count + 1 })
     }
     const c = done('jcb', pay.slice(0, 7), items, money(rows.find(r => r.some(c => c.includes('今回のお支払金額合計')))?.at(-1)))
-    return c && later.size ? { ...c, later: [...later.values()] } : c
+    return c && { ...c, ...(prepaid ? { prepaid } : {}), ...(later.size ? { later: [...later.values()] } : {}) }
   }
   // ---- 楽天 ----
   const k = rows.findIndex(r => r.some(c => c.includes('利用店名')) && r.some(c => /月支払金額$/.test(c)))

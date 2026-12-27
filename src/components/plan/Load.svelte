@@ -116,8 +116,9 @@
   {@const same = has && sameRows(txs.filter(t => (t.card ?? 'rakuten') === c.card && t.statement_month === c.statement_month), c.items).length > 0}
   {@const by = Object.entries(c.items.reduce<Record<string, number>>((m, i) => { m[i.category] = (m[i.category] ?? 0) + i.amount; return m }, {})).sort((a, b) => b[1] - a[1])}
   <Sheet title="{ym(c.statement_month)}の請求" onclose={() => card = null}>
-    <div class="hm-big"><PlanIcon icon="card" bg={COLORS[CARDS[c.card].color]} size={76} /><strong>{CARDS[c.card].name}</strong><strong class="v">{yen(c.total)}</strong><span>{c.items.length}件</span>{#if c.stated != null && c.stated !== c.total}<span>明細の請求額は {yen(c.stated)}</span>{/if}</div>
+    <div class="hm-big"><PlanIcon icon="card" bg={COLORS[CARDS[c.card].color]} size={76} /><strong>{CARDS[c.card].name}</strong><strong class="v">{yen(c.total)}</strong><span>{c.items.length}件</span>{#if c.stated != null && c.stated !== c.total - (c.prepaid ?? 0)}<span>明細の請求額は {yen(c.stated)}</span>{/if}</div>
     <div class="hm-card">{#each by as [n, v] (n)}<div class="hm-l"><span>{n}</span><span>{yen(v)}</span></div>{/each}</div>
+    {#if c.prepaid}<div class="hm-card gap"><div class="hm-l"><span>先に払った分</span><span>{yen(c.prepaid)}</span></div><div class="hm-l"><span>引き落とし</span><span>{yen(c.total - c.prepaid)}</span></div></div>{/if}
     {#if c.later}<div class="hm-card gap">{#each c.later as l (l.month)}<div class="hm-l"><span>{ym(l.month)}に払う分</span><span>{yen(l.amount)}</span></div>{/each}</div>{/if}
     {#if same}<div class="hm-card gap"><button class="hm-l src" aria-pressed={recat} onclick={() => recat = !recat}><span>使いみちを自動で決め直す</span><i>{#if recat}<PlanIcon icon="check" size={20} />{/if}</i></button></div>{/if}
     <button class="hm-go" style="margin-top:20px !important" disabled={busy} onclick={saveCard}>{same ? '入れ替える' : has ? 'この月に足す' : '登録する'}</button>
