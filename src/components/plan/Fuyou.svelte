@@ -2,10 +2,12 @@
   // 扶養（えみ）。計算は src/lib/plan/fuyou.ts。月の一覧はシフトの月で並べ、押すとシフトのカレンダー
   import { onMount } from 'svelte'
   import './hm.css'
+  import Del from './Del.svelte'
+  import Toast from './Toast.svelte'
+  import { live, place, queue, resync, sync } from '../../lib/plan/live'
   import { read, seen } from '../../lib/plan/load'
   import PlanIcon from './PlanIcon.svelte'
   import Sheet from './Sheet.svelte'
-  import { portal } from '../../lib/portal'
   import { openIcs } from '../../lib/ics'
   import { deleteShift, setFuyouOverride, upsertShift, type FuyouConfig } from '../../lib/db'
   import { breakFor, calendar, cellOf, cellsOf, hoursOf, patterns, summarize, WEEK_HOURS, type FuyouCfg, type FuyouData, type PayCell } from '../../lib/plan/fuyou'
@@ -18,7 +20,7 @@
   let data = $state.raw<FuyouData | null>(was?.data ?? null)
   let cfg = $state.raw<FuyouCfg>(was ? cfgOf(was.cfg) : { wage: 0, cap: 0, monthHours: 0 })
   let failed = $state(false), busy = $state(false), toast = $state('')
-  let year = $state(parseKey(shiftKey(today.slice(0, 7), 1)).y)   // 今月のシフトが入る年（12月のシフトは翌年分）
+  let year = $state(place.fuyou ? Number(place.fuyou) : parseKey(shiftKey(today.slice(0, 7), 1)).y)   // 今月のシフトが入る年（12月のシフトは翌年分）
   let open = $state<Record<string, boolean>>({})
   let sel = $state<string | null>(null)     // 開いている支給月
   let day = $state<string | null>(null)
@@ -27,14 +29,14 @@
     try { const r = await read.fuyou(); data = r.data; cfg = cfgOf(r.cfg); failed = false }
     catch (e) { console.error(e); failed = !data; if (data) flash('読み込めませんでした') }
   }
-  onMount(reload)
+  onMount(() => live(reload))
   function flash(t: string) { toast = t; setTimeout(() => { if (toast === t) toast = '' }, 2600) }
-  async function save(f: () => PromiseLike<{ error: unknown }>) {
-    if (busy) return
+  const turn = queue()
+  const save = (f: () => PromiseLike<{ error: unknown }>) => turn(async () => {
     busy = true
-    try { const { error } = await f(); if (error) throw error } catch (e) { console.error(e); flash('保存できませんでした') }
-    await reload(); busy = false
-  }
+    try { const { error } = await f(); if (error) throw error } catch (e) { console.error(e); flash('保存できませんでした'); data = seen.fuyou()?.data ?? data; resync() }
+    await reload(); busy = false; resync()
+  })
 
   const firstYear = $derived(Math.min(thisYear, ...(data?.pays ?? []).map(p => Number(p.date.slice(0, 4)))))
   const cells = $derived(data ? cellsOf(data, year, cfg, today) : [])
@@ -57,8 +59,11 @@
   const pats = $derived(data ? patterns(data.shifts) : [])
   function setShift(date: string, start: number, end: number) {
     if (end <= start) { flash('終わりの時刻を確かめてください'); return }
-    const s = data!.shifts.find(x => x.work_date === date)
-    save(() => upsertShift({ ...(s?.id ? { id: s.id } : {}), work_date: date, start_min: start, end_min: end, break_min: breakFor(end - start) } as Parameters<typeof upsertShift>[0]))
+    const old = data!.shifts.find(x => x.work_date === date)
+    if (old?.start_min === start && old.end_min === end) return
+    // 押したらすぐ変わって見えるように、先に画面の方を変える
+    data = { ...data!, shifts: [...data!.shifts.filter(x => x !== old), { ...old, work_date: date, start_min: start, end_min: end, break_min: breakFor(end - start) }] }
+    save(() => { const s = data!.shifts.find(x => x.work_date === date && x.id) ?? old; return upsertShift({ ...(s?.id ? { id: s.id } : {}), work_date: date, start_min: start, end_min: end, break_min: breakFor(end - start) } as Parameters<typeof upsertShift>[0]) })
   }
   const toMin = (v: string) => { const [h, x] = v.split(':').map(Number); return h * 60 + x }
   let ts = $state(''), te = $state('')
@@ -67,8 +72,12 @@
     const s = data!.shifts.find(x => x.work_date === day)
     ts = s ? hm(s.start_min).padStart(5, '0') : ''; te = s ? hm(s.end_min).padStart(5, '0') : ''
   }
-  const setTimes = () => { if (day && ts && te) setShift(day, toMin(ts), toMin(te)) }
-  const override = (v: number | null) => save(() => setFuyouOverride(cur!.workKey, v))
+  // 時刻は、始まりと終わりの両方から離れた時に保存する（iPhone は時刻を回している途中でも変わったと知らせてくるため）
+  function setTimes(e: FocusEvent & { currentTarget: HTMLElement }) {
+    const box = e.currentTarget, d = day, a = ts, b = te
+    setTimeout(() => { if (d && a && b && !box.contains(document.activeElement)) setShift(d, toMin(a), toMin(b)) })
+  }
+  const override = (v: number | null) => { const k = cur!.workKey; return save(() => setFuyouOverride(k, v)) }
   const hoursIn = (v: string) => { const h = parseFloat(v.normalize('NFKC')); override(h > 0 ? Math.round(Math.min(300, h) * cfg.wage) : null) }
 </script>
 
@@ -84,8 +93,8 @@
 <div class="hm hm-page">
   <header class="hm-head">
     <h1 class="hm-t1">{year}年</h1>
-    <button class="hm-ib" aria-label="前の年" disabled={year <= firstYear} onclick={() => year--}><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4l-8 8 8 8" /></svg></button>
-    <button class="hm-ib" aria-label="次の年" disabled={year > thisYear} onclick={() => year++}><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4l8 8-8 8" /></svg></button>
+    <button class="hm-ib" aria-label="前の年" disabled={year <= firstYear} onclick={() => place.fuyou = String(--year)}><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4l-8 8 8 8" /></svg></button>
+    <button class="hm-ib" aria-label="次の年" disabled={year > thisYear} onclick={() => place.fuyou = String(++year)}><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4l8 8-8 8" /></svg></button>
   </header>
   {#if failed}
     <p class="hm-msg">読み込めませんでした</p><button class="hm-link" onclick={reload}>もう一度</button>
@@ -142,15 +151,15 @@
     {#if tail && (!far.length || open.f)}<h2 class="hm-gh"><span>{year + 1}年分</span></h2><div class="hm-card">{@render row(tail)}</div>{/if}
   {/if}
 </div>
-{#if toast}<div class="hm hm-toast" use:portal role="status">{toast}</div>{/if}
+<Toast text={toast} />
 
 {#if cur}
   {@const c = cur}
   <Sheet title="{parseKey(c.workKey).y}年{m(c.workKey)}月" onclose={() => sel = null}>
     <div class="hm-big"><span>{m(c.payKey)}月末の給料</span><strong class="v">{c.amount ? (c.state === 'paid' ? '' : '約') + yen(c.amount) : '―'}</strong></div>
     <div class="hm-card">
-      <div class="hm-f"><label for="fu-h">シフト合計</label><input id="fu-h" inputmode="decimal" autocomplete="off" disabled={c.state === 'paid'} placeholder="0" value={c.hours ? dec1(c.hours) : ''} onchange={e => hoursIn(e.currentTarget.value)} /><span class="w">時間</span></div>
-      <div class="hm-f"><label for="fu-a">給料</label><input id="fu-a" inputmode="numeric" autocomplete="off" disabled={c.state === 'paid'} placeholder={comma(c.amount) || '0'} value={c.state === 'paid' || c.state === 'manual' ? comma(c.amount) : ''} onchange={e => override(num(e.currentTarget.value))} /><span class="w">円</span></div>
+      <div class="hm-f"><label for="fu-h">シフト合計</label><input id="fu-h" inputmode="decimal" autocomplete="off" disabled={c.state === 'paid'} placeholder="0" use:sync={c.hours ? dec1(c.hours) : ''} onchange={e => hoursIn(e.currentTarget.value)} /><span class="w">時間</span></div>
+      <div class="hm-f"><label for="fu-a">給料</label><input id="fu-a" inputmode="numeric" autocomplete="off" disabled={c.state === 'paid'} placeholder={comma(c.amount) || '0'} use:sync={c.state === 'paid' || c.state === 'manual' ? comma(c.amount) : ''} onchange={e => override(num(e.currentTarget.value))} /><span class="w">円</span></div>
       <div class="hm-f"><label for="fu-c">交通費</label><input id="fu-c" disabled value={comma(c.commute)} /><span class="w">円</span></div>
     </div>
     <div class="hm-cal">
@@ -165,8 +174,8 @@
           <div class="hm-day">
             <b>{Number(day.slice(5, 7))}月{Number(day.slice(8))}日{s ? `　${hoursOf(s)}時間` : ''}</b>
             <div class="hm-pat">{#each pats as p (`${p.start}-${p.end}`)}<button aria-pressed={s?.start_min === p.start && s?.end_min === p.end} disabled={busy} onclick={() => { ts = hm(p.start).padStart(5, '0'); te = hm(p.end).padStart(5, '0'); setShift(day!, p.start, p.end) }}><span>{hm(p.start)}〜{hm(p.end)}</span><em>{dec1(p.hours)}時間</em></button>{/each}</div>
-            <div class="hm-tms"><input type="time" step="900" aria-label="始まり" bind:value={ts} onchange={setTimes} /><span>〜</span><input type="time" step="900" aria-label="終わり" bind:value={te} onchange={setTimes} /></div>
-            {#if s?.id}<button class="hm-del" disabled={busy} onclick={() => { const id = s.id!; ts = te = ''; save(() => deleteShift(id)) }}>削除</button>{/if}
+            <div class="hm-tms" onfocusout={setTimes}><input type="time" step="900" aria-label="始まり" bind:value={ts} /><span>〜</span><input type="time" step="900" aria-label="終わり" bind:value={te} /></div>
+            {#if s?.id}<Del text="削除" disabled={busy} onclick={() => { const id = s.id!; ts = te = ''; save(() => deleteShift(id)) }} />{/if}
           </div>
         {/if}
       {/each}

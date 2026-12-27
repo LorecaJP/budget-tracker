@@ -2,10 +2,11 @@
   // 明細を読み込む。PDFを1つ選ぶと種類を見分けて、確かめてから登録する
   import { onMount } from 'svelte'
   import './hm.css'
+  import Toast from './Toast.svelte'
+  import { live } from '../../lib/plan/live'
   import { read, seen } from '../../lib/plan/load'
   import PlanIcon from './PlanIcon.svelte'
   import Sheet from './Sheet.svelte'
-  import { portal } from '../../lib/portal'
   import { session } from '../../lib/session'
   import { replaceRakutenStatement, savePayslip } from '../../lib/db'
   import { payday, readStatement } from '../../lib/statement'
@@ -32,7 +33,7 @@
       dates = d; months = monthsOf(t); accounts = a; failed = false; ready = true
     } catch (e) { console.error(e); failed = !ready; if (ready) flash('読み込めませんでした') }
   }
-  onMount(reload)
+  onMount(() => live(reload))
   function flash(t: string) { toast = t; setTimeout(() => { if (toast === t) toast = '' }, 2600) }
   const day = (d: string) => `${Number(d.slice(0, 4))}年${Number(d.slice(5, 7))}月${Number(d.slice(8, 10))}日`
   const ym = (m: string) => `${Number(m.slice(0, 4))}年${Number(m.slice(5, 7))}月`
@@ -79,7 +80,7 @@
   const saveCard = () => store(() => replaceRakutenStatement(card!.statement_month, card!.items, recat), () => card = null)
 </script>
 
-<div class="hm hm-page">
+<div class="hm hm-page" data-stay>
   <button class="hm-back" onclick={onback}><i></i>その他</button>
   <header class="hm-head"><h1 class="hm-t1">明細を読み込む</h1></header>
   {#if failed}<p class="hm-msg">読み込めませんでした</p><button class="hm-link" onclick={reload}>もう一度</button>
@@ -93,7 +94,7 @@
     </div>
   {/if}
 </div>
-{#if toast}<div class="hm hm-toast" use:portal role="status">{toast}</div>{/if}
+<Toast text={toast} />
 
 {#if list}
   {@const k = KINDS.find(k => k.id === list)!}

@@ -2,11 +2,13 @@
   // カード（すべて／楽天／JCB）。請求の計算は src/lib/plan/cards.ts と home.ts の cardView。使いみちは読み込んだ明細から
   import { onMount } from 'svelte'
   import './hm.css'
+  import Del from './Del.svelte'
+  import Toast from './Toast.svelte'
+  import { live, place, queue, resync, sync } from '../../lib/plan/live'
   import { read, seen } from '../../lib/plan/load'
   import PlanIcon from './PlanIcon.svelte'
   import Ring from './Ring.svelte'
   import Sheet from './Sheet.svelte'
-  import { portal } from '../../lib/portal'
   import { getMonthStartDay } from '../../lib/month'
   import { deleteInstallment, insertInstallment, insertPlanRule, saveCardMonth, updateRakutenCategoryByMerchant } from '../../lib/db'
   import type { RakutenTx } from '../../lib/types'
@@ -23,7 +25,7 @@
   let inp = $state.raw<HomeInput | null>(seen.rakuten() ? seen.home()?.inp ?? null : null)
   let txs = $state.raw<RakutenTx[]>(seen.rakuten() ?? [])
   let failed = $state(false), busy = $state(false), toast = $state('')
-  let key = $state(currentKey)
+  let key = $state(place.card ?? currentKey)
   let pick = $state<'all' | CardId>('all')
   let view = $state((() => { try { return localStorage.getItem('yutori_home_view') === 'grid' ? 'grid' : 'list' } catch { return 'list' } })())
   let hi = $state<string | null>(null)
@@ -34,16 +36,16 @@
     try { const [r, t] = await Promise.all([read.home(), read.rakuten()]); inp = r.inp; txs = t; failed = false }
     catch (e) { console.error(e); failed = !inp; if (inp) flash('読み込めませんでした') }
   }
-  onMount(reload)
+  onMount(() => live(reload))
   function flash(t: string) { toast = t; setTimeout(() => { if (toast === t) toast = '' }, 2600) }
-  async function save(f: () => PromiseLike<{ error: unknown }>) {
-    if (busy) return false
+  const turn = queue()
+  const save = (f: () => PromiseLike<{ error: unknown }>) => turn(async () => {
     busy = true
     let ok = true
-    try { const { error } = await f(); if (error) throw error } catch (e) { console.error(e); ok = false; flash('保存できませんでした') }
-    await reload(); busy = false
+    try { const { error } = await f(); if (error) throw error } catch (e) { console.error(e); ok = false; flash('保存できませんでした'); resync() }
+    await reload(); busy = false; resync()
     return ok
-  }
+  })
 
   const title = (k: string) => `${parseKey(k).y}年${parseKey(k).m}月度`
   const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`
@@ -70,7 +72,7 @@
   const center = $derived.by(() => { const s = ring.find(x => x.id === hi); return s ? { name: s.name, amount: s.amount, approx: !byUse && !!views.find(v => v.card === s.id)?.approx } : { name: '', amount: total, approx } })
   const insts = $derived(data.installments.filter(x => cards.includes(x.card)).map(x => { const month = billMonth(x.card, key, startDay); return { x, rest: restOf(x, month), left: Math.max(0, timesOf(x) - Math.max(0, keyDiff(x.first_month, month))) } }).filter(i => i.rest > 0))
   const prev3 = $derived([0, -1, -2].map(n => shiftKey(key, n)))
-  function go(k: string) { key = k; hi = null }
+  function go(k: string) { key = place.card = k; hi = null }
   function setView(v: 'list' | 'grid') { view = v; try { localStorage.setItem('yutori_home_view', v) } catch { /* 保存できなくても動く */ } }
 
   const stores = (n: number) => {
@@ -134,7 +136,7 @@
     <div class="hm-card" class:gap={insts.length > 0}><button class="hm-l act" onclick={() => sheet = { t: 'add' }}><span>分割・リボを足す</span><span></span></button></div>
   {/if}
 </div>
-{#if toast}<div class="hm hm-toast" use:portal role="status">{toast}</div>{/if}
+<Toast text={toast} />
 
 {#if sheet && inp}
   {@const s = sheet}
@@ -149,8 +151,8 @@
       <div class="hm-big"><PlanIcon icon="card" bg={COLORS[CARDS[s.card].color]} size={76} /><strong>{CARDS[s.card].name}</strong><strong class="v">{amt(v)}</strong></div>
       {#if !fromPdf}
         <div class="hm-card">
-          {#if today >= r.start && v.approx}<div class="hm-f"><label for="cd-u">今日までに使った額</label><input id="cd-u" inputmode="numeric" autocomplete="off" placeholder="0" value={comma(row?.used)} onchange={e => { const n = num(e.currentTarget.value); save(() => saveCardMonth(s.card, v.month, { used: n, used_date: n == null ? null : today })) }} /><span>円</span></div>{/if}
-          <div class="hm-f"><label for="cd-b">決まった請求額</label><input id="cd-b" inputmode="numeric" autocomplete="off" placeholder="まだ" value={comma(row?.billed)} onchange={e => { const n = num(e.currentTarget.value); save(() => saveCardMonth(s.card, v.month, { billed: n })) }} /><span>円</span></div>
+          {#if today >= r.start && v.approx}<div class="hm-f"><label for="cd-u">今日までに使った額</label><input id="cd-u" inputmode="numeric" autocomplete="off" placeholder="0" use:sync={comma(row?.used)} onchange={e => { const n = num(e.currentTarget.value), c = s.card, m = v.month; save(() => saveCardMonth(c, m, { used: n, used_date: n == null ? null : today })) }} /><span>円</span></div>{/if}
+          <div class="hm-f"><label for="cd-b">決まった請求額</label><input id="cd-b" inputmode="numeric" autocomplete="off" placeholder="まだ" use:sync={comma(row?.billed)} onchange={e => { const n = num(e.currentTarget.value), c = s.card, m = v.month; save(() => saveCardMonth(c, m, { billed: n })) }} /><span>円</span></div>
         </div>
       {/if}
       {#if !inp.rules.some(x => cardOf(x) === s.card)}<div class="hm-card" class:gap={!fromPdf}><button class="hm-l act" disabled={busy} onclick={() => toHome(s.card)}><span>ホームの毎月の支払いに足す</span><span></span></button></div>{/if}
@@ -169,12 +171,12 @@
       {#if i}
         <div class="hm-big"><PlanIcon icon="cal2" bg={COLORS[CARDS[i.x.card].color]} size={76} /><strong>{i.x.name}</strong></div>
         <div class="hm-card">{@render line('カード', CARDS[i.x.card].name)}{@render line('残り', yen(i.rest))}{@render line('毎月', yen(i.x.monthly))}{@render line('手数料（毎月）', yen(i.x.fee))}{@render line('終わり', ym(lastMonth(i.x)))}{@render line('これから払う合計', yen(i.rest + i.x.fee * i.left))}</div>
-        <button class="hm-del" disabled={busy} onclick={async () => { if (await save(() => deleteInstallment(s.id))) sheet = null }}>消す</button>
+        <Del disabled={busy} onclick={async () => { const id = s.id; if (await save(() => deleteInstallment(id))) sheet = null }} />
       {/if}
     {:else}
       <div class="hm-card">
         <div class="hm-f"><label for="in-n">何の分</label><input id="in-n" autocomplete="off" placeholder="冷蔵庫" bind:value={f.name} /></div>
-        {#each [['total', '残りの額'], ['monthly', '毎月の額'], ['fee', '手数料（毎月）']] as const as [k, l] (k)}<div class="hm-f"><label for="in-{k}">{l}</label><input id="in-{k}" inputmode="numeric" autocomplete="off" placeholder="0" bind:value={f[k]} /><span>円</span></div>{/each}
+        {#each [['total', '残りの額'], ['monthly', '毎月の額'], ['fee', '手数料（毎月）']] as const as [k, l] (k)}<div class="hm-f"><label for="in-{k}">{l}</label><input id="in-{k}" inputmode="numeric" autocomplete="off" placeholder="0" bind:value={f[k]} onchange={() => f[k] = comma(num(f[k]))} /><span>円</span></div>{/each}
         <div class="hm-f"><label for="in-c">カード</label><select id="in-c" bind:value={f.card} onchange={() => f.first = nextBillMonth(f.card, today)}>{#each CARD_IDS as c (c)}<option value={c}>{CARDS[c].name}</option>{/each}</select></div>
         <div class="hm-f"><label for="in-f">次の支払い</label><select id="in-f" bind:value={f.first}>{#each keyRange(today.slice(0, 7), shiftKey(today.slice(0, 7), 6)) as k (k)}<option value={k}>{ym(k)}</option>{/each}</select></div>
       </div>

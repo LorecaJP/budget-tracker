@@ -2,8 +2,9 @@
   // 設定。えみのログインでは、データの書き出しと古い画面は出さない
   import { onMount } from 'svelte'
   import './hm.css'
+  import Toast from './Toast.svelte'
+  import { queue, resync, sync } from '../../lib/plan/live'
   import { read, seen } from '../../lib/plan/load'
-  import { portal } from '../../lib/portal'
   import { supabase } from '../../lib/supabase'
   import { session } from '../../lib/session'
   import { getMonthStartDay } from '../../lib/month'
@@ -17,18 +18,19 @@
   const version = new Date(__BUILD_TIME__).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', dateStyle: 'medium', timeStyle: 'short' })
   onMount(async () => { cfg = await read.config() })
   function flash(t: string) { toast = t; setTimeout(() => { if (toast === t) toast = '' }, 2600) }
-  async function set(k: keyof FuyouConfig, v: number | null) {
-    if (v && cfg && !busy) {
+  const turn = queue()
+  const set = (k: keyof FuyouConfig, v: number | null) => turn(async () => {
+    if (v && cfg) {
       busy = true
       const { error } = await saveFuyouConfig({ ...cfg, [k]: v }, $session!.user.id)
       if (error) { console.error(error); flash('保存できませんでした') }
       busy = false
     }
-    cfg = await read.config()
-  }
+    cfg = await read.config(); resync()
+  })
   async function setStart(d: number) {
     const { error } = await saveSettings({ month_start_day: d }, $session!.user.id)
-    if (error) { console.error(error); flash('保存できませんでした') } else location.reload()
+    if (error) { console.error(error); flash('保存できませんでした'); resync() } else location.reload()
   }
   async function dump() {
     busy = true
@@ -46,9 +48,9 @@
 <div class="hm hm-page">
   {#if onback}<button class="hm-back" onclick={onback}><i></i>その他</button>{/if}
   <header class="hm-head"><h1 class="hm-t1">設定</h1></header>
-  {#if !emi}<div class="hm-card"><div class="hm-f"><label for="st-m">月の始まり</label><select id="st-m" value={start} onchange={e => setStart(Number(e.currentTarget.value))}>{#each Array.from({ length: 28 }, (_, i) => i + 1) as d (d)}<option value={d}>{d}日</option>{/each}</select></div></div>{/if}
+  {#if !emi}<div class="hm-card"><div class="hm-f"><label for="st-m">月の始まり</label><select id="st-m" use:sync={start} onchange={e => setStart(Number(e.currentTarget.value))}>{#each Array.from({ length: 28 }, (_, i) => i + 1) as d (d)}<option value={d}>{d}日</option>{/each}</select></div></div>{/if}
   <h2 class="hm-gh"><span>扶養</span></h2>
-  <div class="hm-card">{#each ROWS as [k, l, u] (k)}<div class="hm-f"><label for="st-{k}">{l}</label><input id="st-{k}" inputmode="numeric" autocomplete="off" value={comma(cfg?.[k])} onchange={e => set(k, num(e.currentTarget.value))} /><span class="w">{u}</span></div>{/each}</div>
+  <div class="hm-card">{#each ROWS as [k, l, u] (k)}<div class="hm-f"><label for="st-{k}">{l}</label><input id="st-{k}" inputmode="numeric" autocomplete="off" use:sync={comma(cfg?.[k])} onchange={e => set(k, num(e.currentTarget.value))} /><span class="w">{u}</span></div>{/each}</div>
   {#if !emi}
     <h2 class="hm-gh"><span>データ</span></h2>
     <div class="hm-card"><button class="hm-l act" disabled={busy} onclick={dump}><span>書き出す</span><span></span></button></div>
@@ -57,4 +59,4 @@
   <div class="hm-card gap"><button class="hm-l act" onclick={() => supabase.auth.signOut()}><span>サインアウト</span><span></span></button></div>
   <p class="hm-msg" style="padding-top:24px;font-size:13px;color:var(--h-sec)">{version}</p>
 </div>
-{#if toast}<div class="hm hm-toast" use:portal role="status">{toast}</div>{/if}
+<Toast text={toast} />
