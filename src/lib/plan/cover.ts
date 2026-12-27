@@ -5,7 +5,7 @@
 //   「支払い」に使う口座（ゆうちょなど）は、もう分けてあるお金なので出さない。そこから出る毎月の支払いも出さない（オーナーの決定）
 //   支払い = 明日から先に払うもの。先の月度は、カードと特別費だけ（毎月の支払いは、その月の給料で払うため）
 import { keyDiff, keyRange, periodOfDate, shiftKey } from './allocation'
-import { homeItems, salaryAccount, salaryParts, salaryOf, sumOf, type HomeInput, type HomeItem } from './home'
+import { COLORS, homeItems, salaryAccount, salaryParts, salaryOf, sumOf, type HomeInput, type HomeItem } from './home'
 import type { Account } from '../types'
 
 type Acc = Pick<Account, 'id' | 'name' | 'type'> & Partial<Pick<Account, 'role' | 'balance' | 'balance_date'>>
@@ -63,4 +63,41 @@ export function totalsOf(c: Cover, off: Set<string>, on: Set<string>) {
   const money = have + sumOf(c.incomes.filter(i => !off.has(i.id))) + c.later.filter(l => on.has(l.id)).reduce((s, l) => s + l.left, 0)
   const pays = [...c.big, ...c.monthly].filter(i => !off.has(rowId(i)))
   return { money, pay: sumOf(pays), left: money - sumOf(pays), least: pays.some(i => i.least), entered: c.accounts.some(a => a.balance != null) }
+}
+
+// ---------- 2本の柱（お金と支払いを、同じ高さでくらべる） ----------
+export interface Block { id: string; name: string; amount: number; color: string }
+export interface Seg extends Block { h: number; gap: boolean }   // gap＝あまる（支払いの柱）か足りない（お金の柱）の分
+export const PILLAR = { h: 330, space: 2, min: 25, max: 6 }
+const GRAY = '#5F6670'
+export function pillars(money: Block[], pays: Block[]): { money: Seg[]; pays: Seg[] } {
+  const fold = (l: Block[]) => {
+    const p = l.filter(b => b.amount > 0).sort((a, b) => b.amount - a.amount)
+    if (p.length <= PILLAR.max) return p
+    const rest = p.slice(PILLAR.max - 1)
+    return [...p.slice(0, PILLAR.max - 1), { id: 'more', name: `ほか${rest.length}件`, amount: sumOf(rest), color: GRAY }]
+  }
+  const m = fold(money), p = fold(pays), diff = sumOf(m) - sumOf(p)
+  // 小さいものは文字が読める高さにし、残りの高さを金額の割合で分ける
+  const build = (l: Block[], extra: number, name: string): Seg[] => {
+    const all: Seg[] = [...(extra > 0 ? [{ id: 'gap', name, amount: extra, color: '', h: 0, gap: true }] : []), ...l.map(b => ({ ...b, h: 0, gap: false }))]
+    let room = PILLAR.h - PILLAR.space * Math.max(0, all.length - 1), rest = [...all]
+    for (;;) {
+      const sum = sumOf(rest), small = rest.filter(s => s.amount / sum * room < PILLAR.min)
+      if (!small.length || small.length === rest.length) { for (const s of rest) s.h = Math.round(s.amount / sum * room * 10) / 10; return all }
+      for (const s of small) { s.h = PILLAR.min; room -= PILLAR.min }
+      rest = rest.filter(s => !small.includes(s))
+    }
+  }
+  return { money: build(m, -diff, '足りない'), pays: build(p, diff, 'あまる') }
+}
+// 支払いの柱の中身：カードはカードごとにまとめる
+export function payBlocks(items: HomeItem[]): Block[] {
+  const out = new Map<string, Block>()
+  for (const i of items) {
+    const id = i.card ?? (isBig(i) ? rowId(i) : 'monthly'), b = out.get(id)
+    if (b) b.amount += i.amount
+    else out.set(id, { id, name: id === 'monthly' ? '毎月の支払い' : i.name, amount: i.amount, color: id === 'monthly' ? GRAY : COLORS[i.color] ?? GRAY })
+  }
+  return [...out.values()]
 }
