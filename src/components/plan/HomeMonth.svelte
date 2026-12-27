@@ -3,13 +3,14 @@
   // 計算は src/lib/plan/home.ts（純粋関数）、保存は db.ts。長押しで持ち上げて、下の枠（何で払うか／口座）に入れる。
   import { onMount, untrack } from 'svelte'
   import './hm.css'
+  import { read, seen } from '../../lib/plan/load'
   import PlanIcon from './PlanIcon.svelte'
   import Ring from './Ring.svelte'
   import { portal } from '../../lib/portal'
   import { ICONS } from '../../lib/plan/icons'
   import { getMonthStartDay } from '../../lib/month'
   import {
-    loadHomeInput, patchPlanLine, changeRuleAmountFrom, insertPlanRule, patchPlanRule, deleteScheduledPayment,
+    patchPlanLine, changeRuleAmountFrom, insertPlanRule, patchPlanRule, deleteScheduledPayment,
     insertBig, patchBig, deleteSpecialExpense, savePot, setSavingsAccount, setAccountBalance,
   } from '../../lib/db'
   import { keyDiff, keyRange, parseKey, periodOfDate, shiftKey, type Repeat } from '../../lib/plan/allocation'
@@ -36,8 +37,8 @@
   const pref = (k: string, d: string) => { try { return localStorage.getItem(k) ?? d } catch { return d } }
   const setPref = (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* 保存できなくても動く */ } }
 
-  let inp = $state.raw<HomeInput | null>(null)
-  let accounts = $state.raw<Account[]>([])
+  let inp = $state.raw<HomeInput | null>(seen.home()?.inp ?? null)
+  let accounts = $state.raw<Account[]>(seen.home()?.accounts ?? [])
   let failed = $state(false)
   let toast = $state('')
   let busy = $state(false)
@@ -47,7 +48,7 @@
   let hi = $state<string | null>(null)
 
   async function reload() {
-    try { const r = await loadHomeInput(startDay, today); inp = r.inp; accounts = r.accounts; failed = false }
+    try { const r = await read.home(); inp = r.inp; accounts = r.accounts; failed = false }
     catch (e) { console.error(e); failed = !inp; if (inp) flash('読み込めませんでした') }
   }
   onMount(reload)

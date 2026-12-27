@@ -3,6 +3,8 @@
   import { ensureSeed } from './lib/seed'
   import { getSettings, getMyMembership, type Membership } from './lib/db'
   import { setMonthStartDay } from './lib/month'
+  import { clearCache } from './lib/cache'
+  import { prefetch } from './lib/plan/load'
   import Auth from './components/Auth.svelte'
   import Home from './components/Home.svelte'
   import HomeMonth from './components/plan/HomeMonth.svelte'
@@ -30,6 +32,7 @@
 
   $effect(() => {
     const s = $session
+    if (!s) clearCache()
     if (s && !booted) { booted = true; boot(s.user.id) }
   })
 
@@ -47,6 +50,7 @@
       console.error('boot failed', e)
     } finally {
       ready = true
+      if (newUi) setTimeout(() => prefetch(membership?.person === 'えみ'), 300)   // 最初の画面を先に出してから
     }
   }
 

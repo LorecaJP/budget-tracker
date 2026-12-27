@@ -2,10 +2,11 @@
   // 税金：年末調整（2人分）・ふるさと納税・住民税。計算は src/lib/plan/tax.ts。戻る額・ふるさと納税は低めの額をホームと特別費へつなぐ
   import { onMount } from 'svelte'
   import './hm.css'
+  import { read, seen } from '../../lib/plan/load'
   import PlanIcon from './PlanIcon.svelte'
   import Sheet from './Sheet.svelte'
   import { portal } from '../../lib/portal'
-  import { loadFuyou, loadTaxData, saveTaxInput } from '../../lib/db'
+  import { saveTaxInput, type FuyouConfig } from '../../lib/db'
   import { amountOf, calc, emiRefund, linksOf, valuesOf, type Scenario, type TaxData, type TaxKind } from '../../lib/plan/tax'
   import { cellsOf, type FuyouCfg, type FuyouData } from '../../lib/plan/fuyou'
   import { monthKey, parseKey } from '../../lib/plan/allocation'
@@ -13,15 +14,17 @@
 
   let { onback }: { onback: () => void } = $props()
   const today = todayIso(), Y = Number(today.slice(0, 4))
-  let d = $state.raw<TaxData | null>(null)
-  let fu = $state.raw<{ data: FuyouData; cfg: FuyouCfg } | null>(null)
+  const fuOf = (f: { data: FuyouData; cfg: FuyouConfig }): { data: FuyouData; cfg: FuyouCfg } => ({ data: f.data, cfg: { wage: f.cfg.hourly_wage, cap: f.cfg.year_cap, monthHours: f.cfg.month_hours } })
+  const was = seen.fuyou()
+  let d = $state.raw<TaxData | null>(was ? seen.tax() ?? null : null)
+  let fu = $state.raw<{ data: FuyouData; cfg: FuyouCfg } | null>(was ? fuOf(was) : null)
   let failed = $state(false), busy = $state(false), toast = $state('')
   let year = $state(today.slice(5, 7) === '12' ? Y + 1 : Y)
   let sc = $state<Scenario>(1)
   let open = $state(false)
   let cur = $state<TaxKind | null>(null)
   async function reload() {
-    try { const [t, f] = await Promise.all([loadTaxData(), loadFuyou()]); d = t; fu = { data: f.data, cfg: { wage: f.cfg.hourly_wage, cap: f.cfg.year_cap, monthHours: f.cfg.month_hours } }; failed = false }
+    try { const [t, f] = await Promise.all([read.tax(), read.fuyou()]); d = t; fu = fuOf(f); failed = false }
     catch (e) { console.error(e); failed = !d; if (d) flash('読み込めませんでした') }
   }
   onMount(reload)

@@ -2,11 +2,12 @@
   // 口座：残高（手で入れる）と、給料から移す額（給料が入る口座のほかに、その月の給料で払うものの合計）
   import { onMount } from 'svelte'
   import './hm.css'
+  import { read, seen } from '../../lib/plan/load'
   import PlanIcon from './PlanIcon.svelte'
   import Sheet from './Sheet.svelte'
   import { portal } from '../../lib/portal'
   import { getMonthStartDay } from '../../lib/month'
-  import { loadHomeInput, setAccountBalance, setAccountRole, setSavingsAccount, upsertAccount } from '../../lib/db'
+  import { setAccountBalance, setAccountRole, setSavingsAccount, upsertAccount } from '../../lib/db'
   import { homeItems, needOf, salaryAccount, sumOf, type HomeInput } from '../../lib/plan/home'
   import { parseKey, periodOfDate } from '../../lib/plan/allocation'
   import type { Account, AccountRole } from '../../lib/types'
@@ -14,12 +15,12 @@
 
   let { onback }: { onback: () => void } = $props()
   const startDay = getMonthStartDay(), today = todayIso(), key = periodOfDate(today, startDay)
-  let inp = $state.raw<HomeInput | null>(null)
-  let accounts = $state.raw<Account[]>([])
+  let inp = $state.raw<HomeInput | null>(seen.home()?.inp ?? null)
+  let accounts = $state.raw<Account[]>(seen.home()?.accounts ?? [])
   let failed = $state(false), busy = $state(false), toast = $state('')
   let cur = $state<string | null>(null)
   async function reload() {
-    try { const r = await loadHomeInput(startDay, today); inp = r.inp; accounts = r.accounts; failed = false } catch (e) { console.error(e); failed = !inp; if (inp) flash('読み込めませんでした') }
+    try { const r = await read.home(); inp = r.inp; accounts = r.accounts; failed = false } catch (e) { console.error(e); failed = !inp; if (inp) flash('読み込めませんでした') }
   }
   onMount(reload)
   function flash(t: string) { toast = t; setTimeout(() => { if (toast === t) toast = '' }, 2600) }

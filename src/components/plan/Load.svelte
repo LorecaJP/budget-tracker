@@ -2,11 +2,12 @@
   // 明細を読み込む。PDFを1つ選ぶと種類を見分けて、確かめてから登録する
   import { onMount } from 'svelte'
   import './hm.css'
+  import { read, seen } from '../../lib/plan/load'
   import PlanIcon from './PlanIcon.svelte'
   import Sheet from './Sheet.svelte'
   import { portal } from '../../lib/portal'
   import { session } from '../../lib/session'
-  import { listAccounts, listPayslipDates, listRakutenTx, replaceRakutenStatement, savePayslip } from '../../lib/db'
+  import { replaceRakutenStatement, savePayslip } from '../../lib/db'
   import { payday, readStatement } from '../../lib/statement'
   import { COLORS } from '../../lib/plan/home'
   import type { ParsedRakuten } from '../../lib/rakuten/parse'
@@ -14,10 +15,11 @@
   import { comma, dec1, num, yen } from '../../lib/plan/ui'
 
   let { onback }: { onback: () => void } = $props()
-  let dates = $state.raw<{ person: string; date: string }[]>([])
-  let months = $state.raw<string[]>([])
-  let accounts = $state.raw<Account[]>([])
-  let ready = $state(false), failed = $state(false), busy = $state(false), toast = $state(''), msg = $state('')
+  const monthsOf = (t: { statement_month: string }[]) => [...new Set(t.map(x => x.statement_month))].sort().reverse()
+  let dates = $state.raw<{ person: string; date: string }[]>(seen.payslips() ?? [])
+  let months = $state.raw<string[]>(monthsOf(seen.rakuten() ?? []))
+  let accounts = $state.raw<Account[]>(seen.accounts() ?? [])
+  let ready = $state(!!(seen.payslips() && seen.rakuten() && seen.accounts())), failed = $state(false), busy = $state(false), toast = $state(''), msg = $state('')
   let list = $state<string | null>(null)
   let card = $state.raw<ParsedRakuten | null>(null)
   let recat = $state(false)
@@ -26,9 +28,9 @@
 
   async function reload() {
     try {
-      const [d, t, a] = await Promise.all([listPayslipDates(), listRakutenTx(), listAccounts()])
-      dates = d; months = [...new Set(t.map(x => x.statement_month))].sort().reverse(); accounts = a; failed = false; ready = true
-    } catch (e) { console.error(e); failed = true }
+      const [d, t, a] = await Promise.all([read.payslips(), read.rakuten(), read.accounts()])
+      dates = d; months = monthsOf(t); accounts = a; failed = false; ready = true
+    } catch (e) { console.error(e); failed = !ready; if (ready) flash('読み込めませんでした') }
   }
   onMount(reload)
   function flash(t: string) { toast = t; setTimeout(() => { if (toast === t) toast = '' }, 2600) }
