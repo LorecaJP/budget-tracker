@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { average, billMonth, billed, cardOf, extraIn, lastMonth, nextBillMonth, payIn, restOf, usageRange, usedForecast, type CardData } from './cards'
+import { billMonth, billed, cardOf, extraIn, known, lastMonth, nextBillMonth, payIn, restOf, usageRange, type CardData } from './cards'
 
 const d: CardData = {
   totals: [{ card: 'rakuten', month: '2026-10', amount: 40000 }, { card: 'rakuten', month: '2026-11', amount: 50000 }, { card: 'rakuten', month: '2026-12', amount: 60000 }],
@@ -18,17 +18,13 @@ describe('カード', () => {
     expect(nextBillMonth('jcb', '2026-12-15')).toBe('2027-01')
     expect(nextBillMonth('rakuten', '2026-12-31')).toBe('2027-01')
   })
-  it('請求額は明細、無ければ手入力。平均は直近3回', () => {
+  it('請求額は明細、無ければ手入力', () => {
     expect(billed(d, 'rakuten', '2026-12')).toBe(60000)
     expect(billed(d, 'jcb', '2027-01')).toBe(168000)
     expect(billed(d, 'jcb', '2027-02')).toBeNull()
-    expect(average(d, 'rakuten', '2027-01')).toBe(50000)
-    // 明細の中の分割・リボは除く（先の月には別に足すため）
-    expect(average({ ...d, totals: [{ card: 'jcb', month: '2026-12', amount: 100000, split: 30000 }], months: [] }, 'jcb', '2027-01')).toBe(70000)
   })
-  it('見込み＝使った額＋残りの日数ぶんの平均', () => {
-    expect(usedForecast(d, 'rakuten', '2027-01', 50000)).toBe(56000)   // 30000 + 50000×16/31
-    expect(usedForecast(d, 'rakuten', '2027-02', 50000)).toBeNull()
+  it('まだの月は、使った額と分割だけ。買い物の予想は入れない', () => {
+    expect(known(d, 'rakuten', '2027-01')).toBe(30000); expect(known(d, 'rakuten', '2027-02')).toBeNull(); expect(known(d, 'jcb', '2027-02')).toBe(20500)
   })
   it('分割：最後の回は残りだけ。手数料は毎回', () => {
     const x = d.installments[0]

@@ -12,10 +12,10 @@
   import { getMonthStartDay } from '../../lib/month'
   import { deleteInstallment, insertInstallment, insertPlanRule, saveCardMonth, updateRakutenCategoryByMerchant } from '../../lib/db'
   import type { RakutenTx } from '../../lib/types'
-  import { average, billed, billMonth, cardOf, CARD_IDS, CARDS, extraIn, lastMonth, nextBillMonth, restOf, timesOf, usageRange, type CardId, type Installment } from '../../lib/plan/cards'
+  import { billed, billMonth, cardOf, CARD_IDS, CARDS, extraIn, lastMonth, nextBillMonth, restOf, timesOf, usageRange, type CardId, type Installment } from '../../lib/plan/cards'
   import { cardView, COLORS, ringParts, salaryAccount, type HomeInput, type Part } from '../../lib/plan/home'
   import { keyDiff, keyRange, parseKey, periodOfDate, shiftKey } from '../../lib/plan/allocation'
-  import { comma, num, todayIso, yen } from '../../lib/plan/ui'
+  import { amtText, comma, num, todayIso, yen } from '../../lib/plan/ui'
 
   // 使いみち（場所は固定）。名前は rakuten/parse.ts の RAKUTEN_CATEGORIES と同じ
   const USES = ([['食・カフェ', 'food', 1], ['娯楽・サブスク', 'tv', 7], ['レジャー・旅行', 'plane', 5], ['交通', 'train', 4], ['買い物', 'bag', 8], ['通信・公共', 'wifi', 6], ['健康・会費', 'heart', 3], ['チャージ・電子マネー', 'wallet', 9], ['その他', 'star', 10], ['分割・リボ', 'cal2', 11]] as const).map(([name, icon, color]) => ({ name, icon, color }))
@@ -55,7 +55,7 @@
   const views = $derived(inp ? cards.map(c => cardView(inp!, c, key)) : [])
   const total = $derived(views.reduce((s, v) => s + (v.amount ?? 0), 0))
   const approx = $derived(views.some(v => v.approx && v.amount != null))
-  const amt = (v: { amount: number | null; approx: boolean }) => (v.amount == null ? '―' : (v.approx ? '約' : '') + yen(v.amount))
+  const amt = amtText
   const txIn = (k: string) => txs.filter(t => { const c = t.card ?? 'rakuten'; return cards.includes(c) && t.statement_month === billMonth(c, k, startDay) })
   const used = (l: RakutenTx[]) => USES.map((u, n) => ({ ...u, n, amount: l.filter(t => (useOf(t.category) < 0 ? 8 : useOf(t.category)) === n).reduce((s, t) => s + t.amount, 0) }))
   const uses = $derived(used(txIn(key)).filter(u => u.amount > 0))
@@ -63,6 +63,7 @@
   const byUse = $derived(uses.length > 0 && views.every(v => !v.amount || data.totals.some(t => t.card === v.card && t.month === v.month)))
   // 片方のカードしか明細が無い時は、見出しにカードの名前を付ける
   const useCards = $derived([...new Set(txIn(key).map(t => t.card ?? 'rakuten'))])
+  const least = $derived(views.every(v => !v.approx || !v.amount || v.least))
   const ring = $derived.by(() => {
     if (byUse) {
       const P = uses.map((u): Part & { n: number } => ({ id: `u${u.n}`, name: u.name, amount: u.amount, icon: u.icon, bg: COLORS[u.color], row: u.n >> 1, n: u.n }))
@@ -92,8 +93,8 @@
     return timesOf(x) <= 600 ? x : null
   })
   const ym = (k: string) => `${parseKey(k).y}年${parseKey(k).m}月`
-  // ホームの毎月の支払いに、このカードの行が無いときに足す。額は直近3回の平均（分割・リボは月ごとに別に足すので除く）
-  const toHome = (c: CardId) => save(() => insertPlanRule({ name: CARDS[c].name, amount: Math.round((average(data, c, '9999-12') ?? 0) / 1000) * 1000, due_day: CARDS[c].payDay, status: 'confirmed', direction: 'out', item_group: 'variable', start_month: currentKey, card_source: c, account_id: salaryAccount(inp!.accounts)?.id ?? null }))
+  // ホームの毎月の支払いに、このカードの行が無いときに足す。額は0（明細・分割・使った額から出す。予想は入れない）
+  const toHome = (c: CardId) => save(() => insertPlanRule({ name: CARDS[c].name, amount: 0, due_day: CARDS[c].payDay, status: 'confirmed', direction: 'out', item_group: 'variable', start_month: currentKey, card_source: c, account_id: salaryAccount(inp!.accounts)?.id ?? null }))
   async function addInst() { if (draft && await save(() => insertInstallment(draft!))) { f = { ...f, name: '', total: '', monthly: '', fee: '' }; sheet = null } }
 </script>
 
@@ -118,7 +119,7 @@
   {:else if !inp}
     <p class="hm-msg">読み込み中…</p>
   {:else}
-    <Ring segs={ring} bind:hi name={center.name} amount={center.amount} approx={center.approx} />
+    <Ring segs={ring} bind:hi name={center.name} amount={center.amount} approx={center.approx} {least} />
     <div class="hm-ctl">
       <div class="hm-sw grow" role="group" aria-label="カード">
         <button aria-pressed={pick === 'all'} onclick={() => { pick = 'all'; hi = null }}>すべて</button>{#each CARD_IDS as c (c)}<button aria-pressed={pick === c} onclick={() => { pick = c; hi = null }}>{CARDS[c].short}</button>{/each}

@@ -13,7 +13,7 @@ export const CARDS: Record<CardId, { name: string; short: string; color: number;
 export interface CardMonth { card: CardId; month: string; used: number | null; used_date: string | null; billed: number | null }
 export interface Installment { id: string; card: CardId; name: string; total: number; monthly: number; fee: number; first_month: string }
 export interface CardData {
-  totals: { card: CardId; month: string; amount: number; split?: number }[]   // 読み込んだ明細の合計。split＝そのうち分割・リボ
+  totals: { card: CardId; month: string; amount: number }[]   // 読み込んだ明細の合計
   months: CardMonth[]
   installments: Installment[]
 }
@@ -29,7 +29,6 @@ export const billDate = (card: CardId, key: string, startDay: number) => dueDate
 
 const iso = (y: number, m: number, d: number) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
 const daysIn = (y: number, m: number) => new Date(y, m, 0).getDate()
-const dayNo = (s: string) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) / 86400000
 // その請求に入る買い物の期間
 export function usageRange(card: CardId, month: string): { start: string; end: string } {
   const p = parseKey(shiftKey(month, -1))
@@ -56,19 +55,11 @@ export const extraIn = (d: CardData, card: CardId, month: string) => d.installme
 export function billed(d: CardData, card: CardId, month: string): number | null {
   return d.totals.find(t => t.card === card && t.month === month)?.amount ?? d.months.find(m => m.card === card && m.month === month)?.billed ?? null
 }
-// 直近3回の請求の平均（分割・リボの分は別に足すので除く）
-export function average(d: CardData, card: CardId, month: string): number | null {
-  const ms = [...new Set([...d.totals, ...d.months.filter(m => m.billed != null)].filter(t => t.card === card && t.month < month).map(t => t.month))].sort().reverse().slice(0, 3)
-  return ms.length ? Math.round(ms.reduce((s, m) => s + billed(d, card, m)! - (d.totals.find(t => t.card === card && t.month === m)?.split ?? extraIn(d, card, m)), 0) / ms.length) : null
-}
-// まだ請求が決まっていない月の見込み：今日までに使った額 ＋ 残りの日数ぶんの平均 ＋ 分割・リボ
-export function usedForecast(d: CardData, card: CardId, month: string, usual: number | null): number | null {
-  const m = d.months.find(x => x.card === card && x.month === month)
-  if (m?.used == null) return null
-  const { start, end } = usageRange(card, month)
-  const at = !m.used_date || m.used_date < start ? null : m.used_date > end ? end : m.used_date
-  const all = dayNo(end) - dayNo(start) + 1, left = at ? dayNo(end) - dayNo(at) : all
-  return Math.round((m.used + (usual ?? 0) * left / all) / 1000) * 1000 + extraIn(d, card, month)
+// まだ請求が決まっていない月に、いま分かっている額：今日までに使った額 ＋ 分割・リボ・スキップ払い。
+// 買い物の予想（平均）は入れない（オーナーの希望）。何も分からなければ null
+export function known(d: CardData, card: CardId, month: string): number | null {
+  const used = d.months.find(x => x.card === card && x.month === month)?.used ?? 0
+  return used + extraIn(d, card, month) || null
 }
 export const nextBillMonth = (card: CardId, today: string) => {   // 今日の買い物が入る請求の月
   const y = +today.slice(0, 4), m = +today.slice(5, 7), dd = +today.slice(8, 10)

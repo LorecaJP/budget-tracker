@@ -18,6 +18,7 @@
   } from '../../lib/db'
   import { keyDiff, keyRange, parseKey, periodOfDate, shiftKey, type Repeat } from '../../lib/plan/allocation'
   import { cardOf } from '../../lib/plan/cards'
+  import { amtText } from '../../lib/plan/ui'
   import {
     bonusMonth, byAccount, COLORS, GROUPS, guessIcon, homeItems, needOf, parseQuick, potsOf, RING, ringOf, SOURCES, sumOf,
     type Group, type HomeInput, type HomeItem, type Source,
@@ -101,7 +102,7 @@
   const colorOf = (s: Source | null) => (s ? SOURCES.find(x => x.id === s)!.color : null)
   const accName = (id: string | null) => accounts.find(a => a.id === id)?.name ?? ''
   const subOf = (i: HomeItem) => [i.dateLabel, axis === 'account' ? (i.payMethod === '口座振替' ? '' : i.payMethod) : accName(i.accountId)].filter(Boolean).join('　')
-  const amt = (i: HomeItem) => (i.approx ? '約' : '') + yen(i.amount)
+  const amt = amtText
 
   function go(k: string) { key = k; hi = null; if (!special) place.home = k }
   function setView(v: string) { view = v; if (v !== 'box') setPref('yutori_home_view', v) }
@@ -476,10 +477,10 @@
     {#key it.id}
       <div class="hm-big"><PlanIcon icon={it.icon} bg={COLORS[it.color]} size={76} /><strong>{it.name}</strong><button class="hm-link" onclick={() => sheet = 'icon'}>アイコンと色を変える</button></div>
       <div class="hm-card">
-        {@render money('hm-a', monthly ? `${parseKey(key).m}月度の金額` : '金額', it.amount, v => { if (v != null) setAmount(it, v); else resync() })}
+        {@render money('hm-a', monthly ? `${parseKey(key).m}月度の金額` : '金額', it.approx && !it.amount ? null : it.amount, v => { if (v != null) setAmount(it, v); else resync() })}
         {#if !monthly}{@render money('hm-s', '取ってある額', it.saved || null, v => setSaved(it, v ?? 0))}{/if}
       </div>
-      {#if monthly && rule && (!it.card || it.approx) && it.amount !== rule.amount}<button class="hm-link left" disabled={busy} onclick={() => amountForAll(it)}>この金額を先の月にも使う</button>{/if}
+      {#if monthly && rule && (!it.card || (it.approx && !it.least)) && it.amount !== rule.amount}<button class="hm-link left" disabled={busy} onclick={() => amountForAll(it)}>この金額を先の月にも使う</button>{/if}
       <div class="hm-card gap">
         {#if monthly}
           <div class="hm-f"><label for="hm-g">種類</label><select id="hm-g" use:sync={it.group} onchange={e => setGroup(it, e.currentTarget.value)}><option value="fixed">固定費</option><option value="variable">変動費</option></select></div>
