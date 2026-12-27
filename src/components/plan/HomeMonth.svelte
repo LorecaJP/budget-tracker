@@ -8,6 +8,7 @@
   import { commit, holdBack, live, place, queue, resync, sync } from '../../lib/plan/live'
   import { read, seen } from '../../lib/plan/load'
   import Cover from './Cover.svelte'
+  import Subs from './Subs.svelte'
   import { coverOf, totalsOf } from '../../lib/plan/cover'
   import { coverPref } from '../../lib/plan/coverpref.svelte'
   import PlanIcon from './PlanIcon.svelte'
@@ -23,7 +24,7 @@
   import { billMonth, cardOf, CARD_IDS, CARDS } from '../../lib/plan/cards'
   import { amtText } from '../../lib/plan/ui'
   import {
-    asideOf, byAccount, COLORS, GROUPS, guessIcon, homeItems, needOf, nextBonusMonth, parseQuick, potsOf, RING, ringOf, SOURCES, sourcesIn, specialItems, sumOf, chargesOn,
+    asideOf, byAccount, COLORS, GROUPS, guessIcon, homeItems, needOf, nextBonusMonth, parseQuick, potsOf, RING, ringOf, SOURCES, sourcesIn, specialItems, subItems, sumOf, chargesOn,
     type Group, type HomeInput, type HomeItem, type Source,
   } from '../../lib/plan/home'
   import type { Account } from '../../lib/types'
@@ -79,6 +80,10 @@
   const items = $derived(!inp ? [] : special
     ? keyRange(currentKey, lastKey).flatMap(k => specialItems(inp!, k))
     : homeItems(inp, key))
+  // ホームに見せるサブスクと特別費。カードで払うもの（via）は、カードの請求の中に入っているので、円グラフと合計には入れない
+  const subs = $derived(inp && !special ? subItems(inp, key) : [])
+  const yearly = $derived(inp && !special ? specialItems(inp, key) : [])
+  let subAt = $state<string | null>(null)
   // 特別費のページ：過ぎた1年の分（くりかえしを決めたり、額を直したりする）
   const past = $derived(!inp || !special ? [] : keyRange(shiftKey(currentKey, -12), shiftKey(currentKey, -1)).reverse().flatMap(k => specialItems(inp!, k)))
   let showPast = $state(false)
@@ -98,7 +103,7 @@
     : special ? byMonth.map((k, n) => ({ id: k, name: `${n && parseKey(byMonth[n - 1]).y === parseKey(k).y ? '' : parseKey(k).y + '年'}${parseKey(k).m}月`, items: items.filter(i => monthOf(i) === k) }))
     : axis === 'account'
     ? slices.map(s => ({ id: s.id || 'none', name: s.name, items: s.items }))
-    : GROUPS.map(g => ({ id: g.id as string, name: g.name, items: items.filter(i => i.group === g.id) })).filter(g => g.items.length))
+    : [...GROUPS.slice(0, 2).map(g => ({ id: g.id as string, name: g.name, items: items.filter(i => i.group === g.id) })), { id: 'sub', name: 'サブスク', items: subs }, { id: 'special', name: '特別費・サブスク（年払い）', items: yearly }].filter(g => g.items.length))
   const firstKey = $derived.by(() => {
     if (!inp) return currentKey
     const ks = [...inp.lines.map(l => l.period_month), ...(inp.cardTotals ?? []).map(c => c.month), ...inp.bigs.map(b => `${b.year}-${String(b.planned_month).padStart(2, '0')}`), currentKey]
@@ -227,13 +232,13 @@
   let cur = $state('')
   let potId = $state<Source>('salary')
   let dlg = $state<HTMLDialogElement | null>(null)
-  const item = $derived([...items, ...past].find(i => i.id === cur) ?? null)
+  const item = $derived([...items, ...yearly, ...past].find(i => i.id === cur) ?? null)
   function open(s: Exclude<Sheet, null>) { sheet = s; if (dlg && !dlg.open) dlg.showModal(); document.body.classList.add('modal-open'); if (dlg) dlg.scrollTop = 0
     if (s === 'months') tick().then(() => dlg?.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'center' })) }
   function closeSheet() { commit(); dlg?.close() }
   function onClosed() { sheet = null; potAt = null; document.body.classList.remove('modal-open') }
   onMount(() => { const free = holdBack(() => dlg); return () => { free(); document.body.classList.remove('modal-open') } })
-  function openItem(i: HomeItem) { if (suppress) return; cur = i.id; open('item') }
+  function openItem(i: HomeItem) { if (suppress) return; if (i.id.startsWith('u:')) { subAt = i.refId; return } cur = i.id; open('item') }
   $effect(() => { if (sheet === 'item' && item) potAt = item.key })
 
   // 足す
@@ -442,6 +447,7 @@
   </div>
 {/if}
 <Toast text={toast} />
+{#if subAt && inp}<Subs {inp} {save} {busy} start={subAt} onclose={() => subAt = null} />{/if}
 {#if cover && inp}<Cover {inp} {accounts} {save} onclose={() => cover = false} />{/if}
 
 <!-- 下から出る画面 -->
