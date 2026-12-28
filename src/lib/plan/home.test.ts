@@ -245,6 +245,6 @@ describe('毎月の積立', () => {
   it('「毎月取り置く額」には入れず、取り置きの残高からも除く。貯金という名前の毎月の支払いは最初から給料', () => {
     expect(asideOf(inp()).until).toBeNull()
     const i = inp({ today: '2027-02-26', savings: { accountId: 'sbi', balance: 50000, date: '2027-02-26' } }); expect(asideOf(i).have).toBe(30000)
-    expect(homeItems(input({ rules: [rule('k', { name: '貯金（使わない）' }), rule('x')] }), '2027-01').map(x => [x.name, x.source]).sort()).toEqual([['x', null], ['貯金（使わない）', 'salary']])
+    expect(homeItems(input({ rules: [rule('k', { name: '貯金（使わない）' }), rule('f', { name: '食費', due_day: null }), rule('x')] }), '2027-01').map(x => [x.name, x.source]).sort()).toEqual([['x', null], ['貯金（使わない）', 'salary'], ['食費', 'salary']])
   })
 })
