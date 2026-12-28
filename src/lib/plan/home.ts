@@ -104,10 +104,11 @@ function groupOf(r: PlanRule, div: Record<string, string>): Group {
 }
 // この月度から先は、毎月の支払いも最初は「まだ」（どの枠にも入れない）。それより前は、最初から給料（オーナーの決定）
 const UNSORTED_FROM = '2027-01'
+const ALWAYS_SALARY = /貯金|食費|日用品|交際費/   // ただし、この名前の毎月の支払いは、ずっと最初から給料（オーナーの決定）
 function sourceOf(inp: PlanInput, key: string, kind: 'payment' | 'big', id: string): Source | null {
   const l = inp.lines.find(l => l.period_month === key && (kind === 'payment' ? l.payment_id === id : l.kind === 'big' && l.special_id === id))
   if (l?.source === 'none') return null
-  return (l?.source === 'bonus' && !isBonusMonth(key) ? null : l?.source) ?? (kind === 'payment' && (key < UNSORTED_FROM || inp.rules.some(r => r.id === id && /貯金/.test(r.name))) ? 'salary' : null)   // 貯金は、最初から給料
+  return (l?.source === 'bonus' && !isBonusMonth(key) ? null : l?.source) ?? (kind === 'payment' && (key < UNSORTED_FROM || inp.rules.some(r => r.id === id && ALWAYS_SALARY.test(r.name))) ? 'salary' : null)
 }
 
 // ---------- 毎月の積立（特別費の「毎月の積立」に額を入れたもの） ----------
